@@ -17,7 +17,7 @@ app.disable("x-powered-by");
 app.use(compression());
 app.get("/health", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ status: "ok", app: "matthewbrowser", version: "1.1.0" });
+  res.json({ status: "ok", app: "matthewbrowser", version: "1.2.0" });
 });
 
 app.use((_req, res, next) => {

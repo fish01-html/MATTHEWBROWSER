@@ -1,3 +1,4 @@
+import { resilientRequest } from './network-request.js';
 import { normalizeNavigationHeaders } from './navigation-headers.js';
 import { normalizeHistoryArgs } from './history-args.js';
 const $ = selector => document.querySelector(selector);
@@ -60,7 +61,13 @@ function updateChrome() {
   dom.start.hidden = Boolean(tab.url);
   tabs.forEach(t => { if (t.element) t.element.hidden = t.id !== activeId || !t.url; });
   dom.progress.hidden = !tab.loading;
-  setStatus(controller ? (tab.loading ? 'Loading…' : 'Ready') : 'Starting…');
+  setStatus(controller ? (tab.loading ? 'Loading…' : tab.error ? 'Needs attention' : 'Ready') : 'Starting…');
+  $('#reload').textContent = tab.loading ? '×' : '↻';
+  $('#reload').title = tab.loading ? 'Stop loading' : 'Reload page';
+  $('#reload').setAttribute('aria-label', tab.loading ? 'Stop loading' : 'Reload page');
+  $('#loadState').hidden = !tab.loading || !tab.showHint;
+  $('#loadingHost').textContent = host(tab.url);
+  if (tab.error && !tab.loading) showNotice(tab.error, true);
   const saved = bookmarks.some(b => b.url === tab.url);
   dom.bookmark.textContent = saved ? '★' : '☆'; dom.bookmark.classList.toggle('saved', saved); dom.bookmark.disabled = !tab.url;
   dom.bookmark.setAttribute('aria-label', saved ? 'Remove bookmark' : 'Bookmark page');
@@ -70,7 +77,7 @@ function updateChrome() {
 }
 function createTab(url = '', focus = true) {
   if (tabs.length >= LIMIT) { showNotice('Close a tab before opening another. Up to 12 tabs can stay open.'); return; }
-  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, element: null, frame: null, timer: null };
+  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, error: '', element: null, frame: null, timer: null, hintTimer: null };
   tabs.push(tab);
   if (focus) selectTab(tab.id); else renderTabs();
   saveSession(); return tab;
@@ -84,7 +91,7 @@ function selectTab(id) {
 function closeTab(id) {
   const index = tabs.findIndex(t => t.id === id); if (index < 0) return;
   const [tab] = tabs.splice(index, 1); lastClosed = { url: tab.url, title: tab.title };
-  clearTimeout(tab.timer); tab.observer?.disconnect(); tab.element?.remove();
+  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect(); tab.element?.remove();
   if (controller && tab.frame) controller.frames = controller.frames.filter(frame => frame !== tab.frame);
   if (!tabs.length) createTab(); else if (activeId === id) selectTab(tabs[Math.min(index, tabs.length - 1)].id); else updateChrome();
   saveSession();
@@ -107,6 +114,28 @@ function watchTitle(tab) {
     if (doc.head) tab.observer.observe(doc.head, {childList:true, subtree:true, characterData:true});
   } catch {}
 }
+function beginLoading(tab) {
+  clearTimeout(tab.timer); clearTimeout(tab.hintTimer);
+  tab.loading = true; tab.error = ''; tab.showHint = false;
+  tab.hintTimer = setTimeout(() => { tab.showHint = true; if (tab.id === activeId) updateChrome(); }, 2500);
+  tab.timer = setTimeout(() => {
+    tab.loading = false; tab.showHint = false;
+    tab.error = 'This website is taking too long. Retry with a fresh connection or enter another address.';
+    clearTimeout(tab.hintTimer);
+    if (tab.id === activeId) updateChrome(); else renderTabs();
+  }, 55000);
+  if (tab.id === activeId) { hideNotice(); updateChrome(); } else renderTabs();
+}
+function finishLoading(tab) {
+  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.loading = false; tab.showHint = false;
+  if (tab.id === activeId) { if (!tab.error) hideNotice(); updateChrome(); } else renderTabs();
+}
+function discardFrame(tab) {
+  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect();
+  tab.element?.remove();
+  if (controller && tab.frame) controller.frames = controller.frames.filter(f => f !== tab.frame);
+  tab.frame = null; tab.element = null;
+}
 function ensureFrame(tab) {
   if (tab.frame) return;
   const iframe = document.createElement('iframe'); iframe.title = 'Website'; iframe.referrerPolicy = 'no-referrer'; iframe.hidden = true;
@@ -123,22 +152,34 @@ function ensureFrame(tab) {
     new utils.EventHandlerPlugin(),
     new utils.LinkHandlerPlugin(url => { if (validUrl(url)) createTab(url); })
   ] });
+  const liveFrame = () => tabs.includes(tab) && tab.element === iframe;
+  const pageNavigation = parsed => ['iframe','document'].includes(parsed.destination) && !parsed.isIframe;
+  window.$scramjet.Tap.tap(tab.frame.hooks.fetch.request, ({ parsed }) => {
+    if (liveFrame() && pageNavigation(parsed)) beginLoading(tab);
+  });
+  window.$scramjet.Tap.tap(tab.frame.hooks.fetch.response, ({ parsed }, { response }) => {
+    if (!liveFrame() || !pageNavigation(parsed)) return;
+    if (response.status >= 400) {
+      tab.error = `This website returned HTTP ${response.status}. You can retry or open a different page.`;
+      finishLoading(tab);
+    }
+  });
+  window.$scramjet.Tap.tap(tab.frame.hooks.error.request, ({ rawrequest }) => {
+    if (!liveFrame() || !['iframe','document'].includes(rawrequest.destination)) return;
+    tab.error = 'The connection to this website failed. Retry to start a fresh connection.';
+    finishLoading(tab);
+  });
   iframe.addEventListener('load', () => {
-    if (!tab.url || !iframe.getAttribute('src')) return;
-    tab.loading = false; clearTimeout(tab.timer); watchTitle(tab); trackHistory(tab);
-    if (tab.id === activeId) updateChrome(); else renderTabs();
+    if (!liveFrame() || !tab.url || !iframe.getAttribute('src')) return;
+    try { if (iframe.contentWindow.location.href === 'about:blank') return; } catch {}
+    watchTitle(tab); if (!tab.error) trackHistory(tab); finishLoading(tab);
   });
 }
 function navigate(tab, url) {
   if (!controller || !tab || !validUrl(url)) return;
-  ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url); tab.loading = true;
-  clearTimeout(tab.timer);
-  tab.timer = setTimeout(() => {
-    tab.loading = false;
-    if (tab.id === activeId) { updateChrome(); showNotice('This page is taking a while. You can keep waiting or retry. Some sites don’t work through a proxy.', true); }
-    else renderTabs();
-  }, 35000);
-  try { tab.frame.go(url); } catch (error) { clearTimeout(tab.timer); tab.loading = false; showNotice(error.message || 'The page could not be opened.', true); }
+  ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url);
+  beginLoading(tab);
+  try { tab.frame.go(url); } catch (error) { tab.error = error.message || 'The page could not be opened.'; finishLoading(tab); }
   saveSession(); updateChrome();
 }
 async function go(raw) {
@@ -190,6 +231,7 @@ async function boot() {
   };
   const {default: LibcurlClient} = await import('/libcurl/index.mjs');
   const transport = new LibcurlClient({ wisp:`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/wisp/` });
+  transport.request = resilientRequest(transport.request.bind(transport));
   const candidate = new window.$scramjetController.Controller({ serviceworker:navigator.serviceWorker.controller || registration.active, transport,
     config:{ scramjetPath:'/scram/scramjet.js', wasmPath:'/scram/scramjet.wasm', injectPath:'/controller/controller.inject.js' }, scramjetConfig:{ flags:{ allowFailedIntercepts:true } } });
   await deadline(candidate.wait(), 45000, 'The proxy could not connect. Reload to try again.');
@@ -226,10 +268,22 @@ function openSettings() {
 $('#nav').onsubmit = e => { e.preventDefault(); go(dom.address.value); dom.address.blur(); };
 $('#homeNav').onsubmit = e => { e.preventDefault(); go(dom.homeAddress.value); };
 $('#newtab').onclick = () => createTab();
-$('#home').onclick = () => { const tab = current(); if (tab) { clearTimeout(tab.timer); tab.observer?.disconnect(); tab.element?.remove(); if (controller && tab.frame) controller.frames = controller.frames.filter(f => f !== tab.frame); tab.frame = null; tab.element = null; tab.loading = false; tab.url = ''; tab.title = 'New tab'; hideNotice(); updateChrome(); saveSession(); dom.homeAddress.value = ''; dom.homeAddress.focus(); } };
+$('#home').onclick = () => { const tab = current(); if (tab) { discardFrame(tab); tab.loading = false; tab.error = ''; tab.url = ''; tab.title = 'New tab'; hideNotice(); updateChrome(); saveSession(); dom.homeAddress.value = ''; dom.homeAddress.focus(); } };
 $('#back').onclick = () => current()?.frame?.back(); $('#forward').onclick = () => current()?.frame?.forward();
-$('#reload').onclick = () => { const tab = current(); if (tab?.url) navigate(tab, tab.url); };
-$('#retry').onclick = () => { hideNotice(); if (!controller) location.reload(); else if (current()?.url) navigate(current(), current().url); };
+function retryActive() {
+  const tab = current(); hideNotice();
+  if (!controller) { location.reload(); return; }
+  if (tab?.url) { const url = tab.url; discardFrame(tab); navigate(tab, url); }
+}
+function stopLoading() {
+  const tab = current(); if (!tab) return;
+  try { tab.element?.contentWindow?.stop(); } catch {}
+  tab.error = 'Loading stopped. Retry when you’re ready.'; finishLoading(tab);
+}
+$('#reload').onclick = () => { if (current()?.loading) stopLoading(); else retryActive(); };
+$('#retry').onclick = retryActive;
+$('#loadingRetry').onclick = retryActive;
+$('#loadingStop').onclick = stopLoading;
 $('#dismissNotice').onclick = hideNotice;
 $('#bookmark').onclick = () => { const tab = current(); if (!tab?.url) return; const saved = bookmarks.some(b => b.url === tab.url); bookmarks = saved ? bookmarks.filter(b => b.url !== tab.url) : [...bookmarks, {url:tab.url,title:tab.title}].slice(-100); storage.set('bookmarks', bookmarks); renderBookmarks(); updateChrome(); };
 $('#history').onclick = openHistory; $('#settings').onclick = openSettings; $('#closePanel').onclick = () => dom.panel.close();

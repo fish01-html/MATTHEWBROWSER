@@ -8,7 +8,9 @@ A hosted browser interface with a same-server Wisp relay, Scramjet service worke
 - Local session restore, bookmarks and recent history
 - DuckDuckGo, Bing and Google search choices
 - Dark and light themes; responsive layout
-- Loading indicators, startup deadlines and retry messages
+- Loading indicators for link clicks and typed addresses, stop controls and fresh-tab retry
+- Request deadlines and a single retry for transient failures on safe reads
+- Page-level HTTP and network error messages
 - Correct browser navigation headers for GET and HEAD documents
 - Same-server relay, with no dependency on shared public relays for the main app
 - Source link in the footer
