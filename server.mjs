@@ -1,6 +1,7 @@
 import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import compression from "compression";
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
@@ -10,9 +11,14 @@ const require = createRequire(import.meta.url);
 const dirOf = specifier => path.dirname(require.resolve(specifier));
 const app = express();
 const port = Number(process.env.PORT || 8080);
+const publicPath = fileURLToPath(new URL("./public/", import.meta.url));
 
 app.disable("x-powered-by");
 app.use(compression());
+app.get("/health", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ status: "ok", app: "matthewbrowser", version: "1.1.0" });
+});
 
 app.use((_req, res, next) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
@@ -25,8 +31,8 @@ app.use("/scram/", express.static(scramjetPath, immutableStatic));
 app.use("/utils/", express.static(dirOf("@mercuryworkshop/scramjet-utils"), immutableStatic));
 app.use("/controller/", express.static(dirOf("@mercuryworkshop/scramjet-controller"), immutableStatic));
 app.use("/libcurl/", express.static(dirOf("@mercuryworkshop/libcurl-transport"), immutableStatic));
-app.use(express.static("public", { maxAge: "1h", etag: true, setHeaders(res, file) {
-  if (file.endsWith("index.html") || file.endsWith("MatthewBrowser.html") || file.endsWith("sw.js")) res.setHeader("Cache-Control", "no-cache");
+app.use(express.static(publicPath, { maxAge: 0, etag: true, setHeaders(res, file) {
+  res.setHeader("Cache-Control", "no-cache");
 } }));
 
 const server = http.createServer(app);

@@ -1,21 +1,43 @@
-# Matthew Browser — Scramjet build
+# Matthew Browser
 
-This is the new architecture: Matthew Browser UI + Scramjet 2.x + Service Worker + libcurl transport + a local Wisp server.
+A hosted browser interface with a same-server Wisp relay, Scramjet service worker and libcurl transport.
 
-## Run on Mac
-1. Install Node.js 20+ and pnpm if needed.
-2. Open Terminal in this folder.
-3. Run: `npm install`
-4. Run: `npm start`
-5. Open: `http://localhost:8080`
+## Features
 
-Do not double-click `public/index.html`; Service Workers and Wisp need the server.
+- Up to 12 real tabs; inactive restored tabs load when selected
+- Local session restore, bookmarks and recent history
+- DuckDuckGo, Bing and Google search choices
+- Dark and light themes; responsive layout
+- Loading indicators, startup deadlines and retry messages
+- Correct browser navigation headers for GET and HEAD documents
+- Same-server relay, with no dependency on shared public relays for the main app
+- Source link in the footer
 
-## Hosting
-Deploy this as a Node web service. The host must support persistent WebSocket upgrades for `/wisp/`. Set `PORT` if your host supplies one. Production should use HTTPS so the browser can register the Service Worker.
+## Run
 
-## Why this is faster than the old MatthewBrowser.html
-The old build manually queued/fetched/rewrote large groups of page resources in one giant HTML app. This build lets Scramjet's Service Worker intercept requests as the page makes them, and includes its HTTP cache plugin for repeat resources.
+Requires Node.js 20 or newer.
 
-## Versions
-Pinned to Scramjet 2.0.67-alpha.2, controller 0.0.14, utils 0.0.3, libcurl transport 2.x, and wisp-js 0.4.x generation.
+```sh
+npm ci
+npm start
+```
+
+Open http://localhost:8080. `PORT` overrides the default port. Production needs HTTPS, service workers and WebSocket upgrades at `/wisp/`. `/health` checks that the application server is running; it does not verify remote website availability. The server binds to `0.0.0.0`.
+
+`public/MatthewBrowser.html` redirects to the main hosted app at `/`.
+
+## Use
+
+Enter a website or search in either address field. Use + for a tab, × to close it and ☆ to bookmark the current page. Right-click a bookmark to remove it. History has a clear button; Settings chooses the theme and search engine.
+
+When focus is in the browser interface: Alt+T opens a tab, Alt+W closes it, and Alt+Shift+T reopens the last closed tab. Inside a proxied site its keyboard handling applies.
+
+## Limitations
+
+This is an experimental web proxy. Some websites, authentication flows and media services may not work. It does not guarantee anonymity or bypass every network restriction. Sessions, bookmarks and recent history persist in this browser's local storage. The relay and websites can observe network activity. Free hosting can sleep between visits.
+
+The relay retains Wisp's default blocks on loopback and private-network destinations. No accounts or paid services were added in this update.
+
+## Components
+
+Dependencies are locked in `package-lock.json`. Scramjet, its controller and utilities, and libcurl transport are Mercury Workshop projects licensed under AGPL-3.0; consult each package's bundled license. Their upstream source is https://github.com/MercuryWorkshop/scramjet and https://github.com/MercuryWorkshop/libcurl-transport.

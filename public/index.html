@@ -1,10 +1,37 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Matthew Browser</title><link rel="stylesheet" href="/style.css">
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10141c"><title>Matthew Browser</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%238bd8ef'/%3E%3Cpath d='M16 44V20l16 16 16-16v24' fill='none' stroke='%2310141c' stroke-width='6' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
   <link rel="preload" href="/scram/scramjet.js" as="script">
   <link rel="preload" href="/controller/controller.api.js" as="script">
-  <link rel="modulepreload" href="/libcurl/index.mjs"></head>
-<body><div id="app">
-<div class="tabbar"><div class="tab active"><span class="ddg-dot">D</span><span>DuckDuckGo</span><button class="tab-close" type="button">×</button></div><button class="newtab" type="button">+</button><div class="spacer"></div><span class="engine-badge">Matthew Browser</span></div>
-<header><button id="back">←</button><button id="forward">→</button><button id="reload">↻</button><button id="home">⌂</button><form id="nav"><span class="lock">🔒</span><input id="address" autocomplete="off" spellcheck="false" placeholder="Search DuckDuckGo or enter a URL"><button class="go">→</button></form><span id="status">Starting…</span></header>
-<main><div id="start"><div class="duck-logo">D</div><h1>DuckDuckGo</h1><p>Search privately with Matthew Browser</p><form id="homeNav"><input id="homeAddress" autocomplete="off" placeholder="Search DuckDuckGo or enter a URL" autofocus><button>Search</button></form><div class="quick"><button type="button" data-url="https://duckduckgo.com/">DuckDuckGo</button><button type="button" data-url="https://www.youtube.com/">YouTube</button><button type="button" data-url="https://en.wikipedia.org/">Wikipedia</button></div></div><iframe id="view" referrerpolicy="no-referrer"></iframe></main>
-</div><script type="module" src="/js/app.js"></script></body></html>
+  <link rel="modulepreload" href="/libcurl/index.mjs">
+</head>
+<body>
+<div id="app">
+  <div class="tabbar"><span class="wordmark" aria-label="Matthew Browser">m<span>.</span></span><div id="tabs" role="tablist" aria-label="Browser tabs"></div><button id="newtab" class="icon" title="New tab" aria-label="New tab">+</button><div class="spacer"></div><button id="settings" class="icon" title="Settings" aria-label="Settings">⚙</button></div>
+  <header>
+    <button id="back" class="icon" title="Back" aria-label="Back">←</button><button id="forward" class="icon" title="Forward" aria-label="Forward">→</button><button id="reload" class="icon" title="Reload page" aria-label="Reload page">↻</button><button id="home" class="icon" title="Home" aria-label="Home">⌂</button>
+    <form id="nav"><span id="siteIcon" aria-hidden="true">↗</span><input id="address" aria-label="Address" autocomplete="off" spellcheck="false" placeholder="Search or enter a website"><button id="bookmark" type="button" class="icon" aria-label="Bookmark page" title="Bookmark page">☆</button><button class="go" title="Go" aria-label="Go">→</button></form>
+    <button id="history" class="icon" title="History" aria-label="History">◷</button><span id="status" role="status" aria-live="polite">Starting…</span>
+  </header>
+  <div id="bookmarks" aria-label="Bookmarks"></div>
+  <main id="main">
+    <div id="start">
+      <div class="eyebrow"><span class="live-dot"></span> YOUR LITTLE CORNER OF THE INTERNET</div>
+      <div class="hero-mark" aria-hidden="true">m<span>.</span></div>
+      <h1>Where to next?</h1><p class="subtitle">A new tab. A fresh start.</p>
+      <form id="homeNav"><span aria-hidden="true">⌕</span><input id="homeAddress" aria-label="Search the web" autocomplete="off" spellcheck="false" placeholder="Search DuckDuckGo or enter a URL" autofocus><button aria-label="Search">→</button></form>
+      <div class="quick"><button data-url="https://duckduckgo.com/"><span class="shortcut orange">D</span>DuckDuckGo</button><button data-url="https://www.youtube.com/"><span class="shortcut red">▶</span>YouTube</button><button data-url="https://en.wikipedia.org/"><span class="shortcut paper">W</span>Wikipedia</button><button data-url="https://www.bing.com/"><span class="shortcut blue">b</span>Bing</button></div>
+      <div id="welcomeNote">Your tabs and bookmarks stay on this device.</div>
+    </div>
+    <div id="frames"></div><div id="progress" hidden></div>
+    <div id="notice" hidden><span id="noticeText"></span><button id="retry">Try again</button><button id="dismissNotice" aria-label="Dismiss message">×</button></div>
+  </main>
+  <footer><span id="connection"><span class="live-dot"></span> Connecting</span><span id="footerHint">Matthew Browser</span><a href="https://github.com/fish01-html/MATTHEWBROWSER" target="_blank" rel="noopener noreferrer">Source ↗</a></footer>
+</div>
+<dialog id="panel"><div class="panel-head"><h2 id="panelTitle"></h2><button id="closePanel" class="icon" aria-label="Close panel">×</button></div><div id="panelBody"></div></dialog>
+<script type="module" src="/js/app.js"></script>
+</body></html>

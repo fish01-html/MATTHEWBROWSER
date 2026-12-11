@@ -1,45 +1,237 @@
-const $ = s => document.querySelector(s);
-const status = $("#status");
-const address = $("#address");
-const homeAddress = $("#homeAddress");
-const iframe = $("#view");
-const start = $("#start");
-let frame;
+import { normalizeNavigationHeaders } from './navigation-headers.js';
+const $ = selector => document.querySelector(selector);
+const dom = Object.fromEntries(['tabs','address','homeAddress','start','frames','status','progress','notice','noticeText','connection','bookmark','panel','panelTitle','panelBody'].map(id => [id, $(`#${id}`)]));
+const storage = {
+  get(key, fallback) { try { return JSON.parse(localStorage.getItem(`mb:${key}`)) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`mb:${key}`, JSON.stringify(value)); } catch {} }
+};
+const engines = { ddg: ['DuckDuckGo', 'https://duckduckgo.com/?q='], bing: ['Bing', 'https://www.bing.com/search?q='], google: ['Google', 'https://www.google.com/search?q='] };
+const savedSettings = storage.get('settings', {});
+const settings = { engine: engines[savedSettings?.engine] ? savedSettings.engine : 'ddg', theme: savedSettings?.theme === 'light' ? 'light' : 'dark' };
+let bookmarks = storage.get('bookmarks', []);
+let history = storage.get('history', []);
+bookmarks = Array.isArray(bookmarks) ? bookmarks.filter(validEntry).slice(0, 100) : [];
+history = Array.isArray(history) ? history.filter(validEntry).slice(0, 150) : [];
+let tabs = [], activeId, controller, utils, NavigationHeadersPlugin, bootPromise, lastClosed, keepalive;
+const LIMIT = 12;
 
+function validUrl(value) {
+  try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; }
+}
+function validEntry(entry) { return entry && typeof entry.title === 'string' && validUrl(entry.url); }
 function normalize(input) {
   const value = input.trim();
-  if (!value) return "https://duckduckgo.com/";
-  if (/^https?:\/\//i.test(value)) return value;
-  if (/^[\w.-]+\.[a-z]{2,}(?:[/:?#]|$)/i.test(value)) return `https://${value}`;
-  return `https://duckduckgo.com/?q=${encodeURIComponent(value)}`;
+  if (!value) return null;
+  if (/^https?:\/\//i.test(value)) { if (!validUrl(value)) throw new Error('Enter a valid http or https address.'); return new URL(value).href; }
+  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^[\w.-]+:\d+(?:\/|$)/.test(value)) throw new Error('Only http and https websites can be opened.');
+  if (/^(?:localhost|(?:[\w-]+\.)+[a-z\d-]+)(?::\d+)?(?:[/?#][^\s]*)?$/i.test(value)) return new URL(`https://${value}`).href;
+  return engines[settings.engine][1] + encodeURIComponent(value);
 }
-function loadScript(src) { return new Promise((resolve,reject)=>{ const s=document.createElement("script"); s.src=src; s.onload=resolve; s.onerror=()=>reject(new Error(`Failed to load ${src}`)); document.head.append(s); }); }
+function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'New tab'; } }
+function current() { return tabs.find(tab => tab.id === activeId); }
+function saveSession() { storage.set('session', { tabs: tabs.map(({url,title}) => ({url,title})), active: tabs.findIndex(t => t.id === activeId) }); }
+function setStatus(text) { dom.status.textContent = text; }
+function showNotice(text, retry = false) { dom.noticeText.textContent = text; dom.notice.hidden = false; $('#retry').hidden = !retry; }
+function hideNotice() { dom.notice.hidden = true; }
+function applySettings() {
+  document.body.classList.toggle('light', settings.theme === 'light');
+  dom.homeAddress.placeholder = `Search ${engines[settings.engine][0]} or enter a URL`;
+  storage.set('settings', settings);
+}
+function renderTabs() {
+  dom.tabs.replaceChildren();
+  tabs.forEach(tab => {
+    const wrap = document.createElement('div');
+    wrap.className = `tab${tab.id === activeId ? ' active' : ''}${tab.loading ? ' loading' : ''}`;
+    const dot = document.createElement('span'); dot.className = 'tab-dot';
+    const select = document.createElement('button'); select.className = 'tab-select'; select.role = 'tab';
+    select.setAttribute('aria-selected', String(tab.id === activeId)); select.textContent = tab.title; select.title = tab.url || 'New tab';
+    select.addEventListener('click', () => selectTab(tab.id));
+    const close = document.createElement('button'); close.className = 'tab-close'; close.textContent = '×';
+    close.title = 'Close tab'; close.setAttribute('aria-label', `Close ${tab.title}`); close.addEventListener('click', () => closeTab(tab.id));
+    wrap.append(dot, select, close); dom.tabs.append(wrap);
+  });
+  $('#newtab').disabled = tabs.length >= LIMIT;
+}
+function updateChrome() {
+  const tab = current(); if (!tab) return;
+  dom.address.value = tab.url || '';
+  dom.start.hidden = Boolean(tab.url);
+  tabs.forEach(t => { if (t.element) t.element.hidden = t.id !== activeId || !t.url; });
+  dom.progress.hidden = !tab.loading;
+  setStatus(controller ? (tab.loading ? 'Loading…' : 'Ready') : 'Starting…');
+  const saved = bookmarks.some(b => b.url === tab.url);
+  dom.bookmark.textContent = saved ? '★' : '☆'; dom.bookmark.classList.toggle('saved', saved); dom.bookmark.disabled = !tab.url;
+  dom.bookmark.setAttribute('aria-label', saved ? 'Remove bookmark' : 'Bookmark page');
+  document.title = tab.url ? `${tab.title} · Matthew Browser` : 'Matthew Browser';
+  $('#back').disabled = !tab.frame || !tab.url; $('#forward').disabled = !tab.frame || !tab.url; $('#reload').disabled = !tab.url;
+  renderTabs();
+}
+function createTab(url = '', focus = true) {
+  if (tabs.length >= LIMIT) { showNotice('Close a tab before opening another. Up to 12 tabs can stay open.'); return; }
+  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, element: null, frame: null, timer: null };
+  tabs.push(tab);
+  if (focus) selectTab(tab.id); else renderTabs();
+  saveSession(); return tab;
+}
+function selectTab(id) {
+  activeId = id; hideNotice(); updateChrome(); saveSession();
+  const tab = current();
+  if (tab.url && controller && !tab.frame) navigate(tab, tab.url);
+  if (!tab.url) { dom.homeAddress.value = ''; dom.homeAddress.focus(); }
+}
+function closeTab(id) {
+  const index = tabs.findIndex(t => t.id === id); if (index < 0) return;
+  const [tab] = tabs.splice(index, 1); lastClosed = { url: tab.url, title: tab.title };
+  clearTimeout(tab.timer); tab.observer?.disconnect(); tab.element?.remove();
+  if (controller && tab.frame) controller.frames = controller.frames.filter(frame => frame !== tab.frame);
+  if (!tabs.length) createTab(); else if (activeId === id) selectTab(tabs[Math.min(index, tabs.length - 1)].id); else updateChrome();
+  saveSession();
+}
+function trackHistory(tab) {
+  if (!validUrl(tab.url)) return;
+  history = [{ url: tab.url, title: tab.title, time: Date.now() }, ...history.filter(h => h.url !== tab.url)].slice(0, 150);
+  storage.set('history', history);
+}
+function watchTitle(tab) {
+  try {
+    tab.observer?.disconnect();
+    const doc = tab.element.contentDocument;
+    const update = () => {
+      const title = doc.title?.trim();
+      if (title) { tab.title = title.slice(0, 160); renderTabs(); if (tab.id === activeId) document.title = `${tab.title} · Matthew Browser`; saveSession(); }
+    };
+    update();
+    tab.observer = new MutationObserver(update);
+    if (doc.head) tab.observer.observe(doc.head, {childList:true, subtree:true, characterData:true});
+  } catch {}
+}
+function ensureFrame(tab) {
+  if (tab.frame) return;
+  const iframe = document.createElement('iframe'); iframe.title = 'Website'; iframe.referrerPolicy = 'no-referrer'; iframe.hidden = true;
+  // The controller instruments the page; sandboxing here would break its worker and navigation APIs.
+  dom.frames.append(iframe); tab.element = iframe;
+  tab.frame = controller.createFrame(iframe, { plugins: [
+    new utils.HttpCachePlugin(),
+    new NavigationHeadersPlugin(),
+    new utils.UrlWatcherPlugin(url => {
+      if (!validUrl(String(url))) return;
+      tab.url = String(url); saveSession();
+      if (tab.id === activeId) { dom.address.value = tab.url; updateChrome(); }
+    }),
+    new utils.EventHandlerPlugin(),
+    new utils.LinkHandlerPlugin(url => { if (validUrl(url)) createTab(url); })
+  ] });
+  iframe.addEventListener('load', () => {
+    if (!tab.url || !iframe.getAttribute('src')) return;
+    tab.loading = false; clearTimeout(tab.timer); watchTitle(tab); trackHistory(tab);
+    if (tab.id === activeId) updateChrome(); else renderTabs();
+  });
+}
+function navigate(tab, url) {
+  if (!controller || !tab || !validUrl(url)) return;
+  ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url); tab.loading = true;
+  clearTimeout(tab.timer);
+  tab.timer = setTimeout(() => {
+    tab.loading = false;
+    if (tab.id === activeId) { updateChrome(); showNotice('This page is taking a while. You can keep waiting or retry. Some sites don’t work through a proxy.', true); }
+    else renderTabs();
+  }, 35000);
+  try { tab.frame.go(url); } catch (error) { clearTimeout(tab.timer); tab.loading = false; showNotice(error.message || 'The page could not be opened.', true); }
+  saveSession(); updateChrome();
+}
+async function go(raw) {
+  hideNotice();
+  try {
+    const url = normalize(raw); if (!url) return;
+    const target = current();
+    if (!controller) { showNotice('The browser is still starting. Your website will open when it’s ready.'); await bootPromise; hideNotice(); }
+    if (tabs.includes(target)) navigate(target, url);
+  } catch (error) { showNotice(error.message || 'The page could not be opened.', !controller); }
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script'); s.src = src;
+    const timer = setTimeout(() => { s.remove(); reject(new Error('Startup timed out. Check your connection and reload.')); }, 30000);
+    s.onload = () => { clearTimeout(timer); resolve(); }; s.onerror = () => { clearTimeout(timer); reject(new Error(`A browser component could not load: ${src}`)); };
+    document.head.append(s);
+  });
+}
+function deadline(promise, ms, message) {
+  let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })]).finally(() => clearTimeout(timer));
+}
 async function boot() {
-  status.textContent = "Starting…";
-  const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/",updateViaCache:"none"});
-  await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller) await new Promise(r=>navigator.serviceWorker.addEventListener("controllerchange",r,{once:true}));
-  const serviceworker = navigator.serviceWorker.controller ?? registration.active;
-  if (!serviceworker) throw new Error("Service worker did not become active");
-  for (const src of ["/scram/scramjet.js","/controller/controller.api.js","/utils/scramjet-utils.js"]) await loadScript(src);
-  const api = window.$scramjetController;
-  const utils = window.$scramjetUtils;
-  const {default: LibcurlClient} = await import("/libcurl/index.mjs");
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const transport = new LibcurlClient({wisp:`${scheme}//${location.host}/wisp/`});
-  const controller = new api.Controller({serviceworker,transport,config:{scramjetPath:"/scram/scramjet.js",wasmPath:"/scram/scramjet.wasm",injectPath:"/controller/controller.inject.js"},scramjetConfig:{flags:{allowFailedIntercepts:true}}});
-  await controller.wait();
-  frame = controller.createFrame(iframe,{plugins:[new utils.HttpCachePlugin(),new utils.UrlWatcherPlugin(url=>{address.value=String(url);})]});
-  setInterval(()=>navigator.serviceWorker.controller?.postMessage("keepalive"),15000);
-  status.textContent = "Ready";
+  if (!window.isSecureContext || !('serviceWorker' in navigator)) throw new Error('Open this browser through its https website. This device must support service workers.');
+  const registration = await navigator.serviceWorker.register('/sw.js', { scope:'/', updateViaCache:'none' });
+  await deadline(navigator.serviceWorker.ready, 30000, 'The browser worker could not start. Reload to try again.');
+  if (!navigator.serviceWorker.controller) await deadline(new Promise(resolve => {
+    const onChange = () => { if (navigator.serviceWorker.controller) { navigator.serviceWorker.removeEventListener('controllerchange', onChange); resolve(); } };
+    navigator.serviceWorker.addEventListener('controllerchange', onChange); onChange();
+  }), 15000, 'The browser worker did not connect. Reload to try again.');
+  for (const src of ['/scram/scramjet.js', '/controller/controller.api.js', '/utils/scramjet-utils.js']) await loadScript(src);
+  utils = window.$scramjetUtils;
+  NavigationHeadersPlugin = class extends utils.ManagedPlugin {
+    constructor() { super('navigation-headers', []); }
+    install(frame) { super.install(frame); this.tap(frame.hooks.fetch.request, normalizeNavigationHeaders); }
+  };
+  const {default: LibcurlClient} = await import('/libcurl/index.mjs');
+  const transport = new LibcurlClient({ wisp:`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/wisp/` });
+  const candidate = new window.$scramjetController.Controller({ serviceworker:navigator.serviceWorker.controller || registration.active, transport,
+    config:{ scramjetPath:'/scram/scramjet.js', wasmPath:'/scram/scramjet.wasm', injectPath:'/controller/controller.inject.js' }, scramjetConfig:{ flags:{ allowFailedIntercepts:true } } });
+  await deadline(candidate.wait(), 45000, 'The proxy could not connect. Reload to try again.');
+  controller = candidate;
+  clearInterval(keepalive); keepalive = setInterval(() => navigator.serviceWorker.controller?.postMessage('keepalive'), 15000);
+  dom.connection.replaceChildren(); const dot = document.createElement('span'); dot.className = 'live-dot'; dom.connection.append(dot, ' Browser ready');
+  updateChrome(); if (current()?.url) navigate(current(), current().url);
 }
-function go(raw){ if(!frame) return; const url=normalize(raw); address.value=url; start.style.display="none"; iframe.style.display="block"; status.textContent="Loading…"; frame.go(url); }
-$("#nav").addEventListener("submit",e=>{e.preventDefault();go(address.value)});
-$("#homeNav").addEventListener("submit",e=>{e.preventDefault();go(homeAddress.value)});
-$("#back").onclick=()=>frame?.back(); $("#forward").onclick=()=>frame?.forward(); $("#reload").onclick=()=>frame?.reload();
-iframe.addEventListener("load",()=>{status.textContent="Ready"});
-boot().catch(err=>{console.error(err);status.textContent="Error";start.innerHTML=`<h1>Matthew Browser</h1><p>Startup failed: ${String(err.message||err)}</p><p>Run this project through its Node server, not by opening index.html directly.</p>`;});
-
-$("#home").onclick=()=>go("https://duckduckgo.com/");
-document.querySelectorAll("[data-url]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.url)));
-document.querySelector(".newtab")?.addEventListener("click",()=>{iframe.style.display="none";start.style.display="flex";address.value="";homeAddress.value="";homeAddress.focus();});
+function renderBookmarks() {
+  $('#bookmarks').replaceChildren();
+  bookmarks.forEach(entry => { const b = document.createElement('button'); b.textContent = `☆  ${entry.title}`; b.title = `${entry.url} · Right-click to remove`; b.addEventListener('click', () => go(entry.url)); b.addEventListener('contextmenu', e => { e.preventDefault(); bookmarks = bookmarks.filter(x => x.url !== entry.url); storage.set('bookmarks', bookmarks); renderBookmarks(); updateChrome(); }); $('#bookmarks').append(b); });
+}
+function openPanel(title) { dom.panelTitle.textContent = title; dom.panelBody.replaceChildren(); if (!dom.panel.open) dom.panel.showModal(); }
+function openHistory() {
+  openPanel('History');
+  const note = document.createElement('p'); note.className = 'panel-note'; note.textContent = 'Recent pages on this device. Your network and destination sites may still see your activity.'; dom.panelBody.append(note);
+  if (!history.length) { const empty = document.createElement('p'); empty.className = 'muted'; empty.textContent = 'Your recent pages will appear here.'; dom.panelBody.append(empty); }
+  history.forEach(entry => {
+    const row = document.createElement('div'); row.className = 'history-row';
+    const b = document.createElement('button'); const title = document.createElement('strong'); title.textContent = entry.title; const url = document.createElement('small'); url.textContent = entry.url; b.append(title, url);
+    b.addEventListener('click', () => { dom.panel.close(); go(entry.url); }); row.append(b); dom.panelBody.append(row);
+  });
+  if (history.length) { const clear = document.createElement('button'); clear.className = 'action'; clear.textContent = 'Clear history'; clear.onclick = () => { history = []; storage.set('history', []); openHistory(); }; dom.panelBody.append(clear); }
+}
+function openSettings() {
+  openPanel('Make it yours');
+  [['Search engine','engine',Object.entries(engines).map(([key, value]) => [key,value[0]])], ['Appearance','theme',[['dark','Dark'],['light','Light']]]].forEach(([label, key, options]) => {
+    const row = document.createElement('label'); row.className = 'setting'; row.append(label); const select = document.createElement('select'); select.setAttribute('aria-label', label);
+    options.forEach(([value,text]) => { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }); select.value = settings[key]; select.onchange = () => { settings[key] = select.value; applySettings(); }; row.append(select); dom.panelBody.append(row);
+  });
+  const note = document.createElement('p'); note.className = 'panel-note'; note.textContent = 'Up to 12 tabs. Your session, bookmarks and recent pages save on this device. The free server may take a moment to wake up. Some logins, video services and websites may not work through a proxy.'; dom.panelBody.append(note);
+  const shortcuts = document.createElement('p'); shortcuts.className = 'panel-note'; shortcuts.textContent = 'Shortcuts while the address bar is focused: Alt+T new tab · Alt+W close tab · Alt+Shift+T reopen tab. Inside a website, keyboard shortcuts belong to that page.'; dom.panelBody.append(shortcuts);
+}
+$('#nav').onsubmit = e => { e.preventDefault(); go(dom.address.value); dom.address.blur(); };
+$('#homeNav').onsubmit = e => { e.preventDefault(); go(dom.homeAddress.value); };
+$('#newtab').onclick = () => createTab();
+$('#home').onclick = () => { const tab = current(); if (tab) { clearTimeout(tab.timer); tab.observer?.disconnect(); tab.element?.remove(); if (controller && tab.frame) controller.frames = controller.frames.filter(f => f !== tab.frame); tab.frame = null; tab.element = null; tab.loading = false; tab.url = ''; tab.title = 'New tab'; hideNotice(); updateChrome(); saveSession(); dom.homeAddress.value = ''; dom.homeAddress.focus(); } };
+$('#back').onclick = () => current()?.frame?.back(); $('#forward').onclick = () => current()?.frame?.forward();
+$('#reload').onclick = () => { const tab = current(); if (tab?.url) navigate(tab, tab.url); };
+$('#retry').onclick = () => { hideNotice(); if (!controller) location.reload(); else if (current()?.url) navigate(current(), current().url); };
+$('#dismissNotice').onclick = hideNotice;
+$('#bookmark').onclick = () => { const tab = current(); if (!tab?.url) return; const saved = bookmarks.some(b => b.url === tab.url); bookmarks = saved ? bookmarks.filter(b => b.url !== tab.url) : [...bookmarks, {url:tab.url,title:tab.title}].slice(-100); storage.set('bookmarks', bookmarks); renderBookmarks(); updateChrome(); };
+$('#history').onclick = openHistory; $('#settings').onclick = openSettings; $('#closePanel').onclick = () => dom.panel.close();
+dom.panel.addEventListener('click', e => { if (e.target === dom.panel) { const r = dom.panel.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dom.panel.close(); } });
+document.querySelectorAll('[data-url]').forEach(b => b.addEventListener('click', () => go(b.dataset.url)));
+document.addEventListener('keydown', e => {
+  if (e.altKey && e.code === 'KeyT') { e.preventDefault(); createTab(e.shiftKey && lastClosed ? lastClosed.url : ''); }
+  if (e.altKey && e.code === 'KeyW') { e.preventDefault(); closeTab(activeId); }
+  if (e.key === 'Escape') hideNotice();
+});
+window.addEventListener('offline', () => { dom.connection.textContent = 'Offline'; showNotice('You’re offline. Reconnect to open websites.'); });
+window.addEventListener('online', () => { dom.connection.textContent = controller ? 'Browser ready' : 'Connecting'; hideNotice(); });
+applySettings(); renderBookmarks();
+const session = storage.get('session', {});
+const restored = Array.isArray(session?.tabs) ? session.tabs.filter(t => t && (t.url === '' || validUrl(t.url))).slice(0, LIMIT) : [];
+restored.forEach(t => createTab(t.url, false));
+if (!tabs.length) createTab(); else selectTab(tabs[Number.isInteger(session.active) && tabs[session.active] ? session.active : 0].id);
+bootPromise = boot().catch(error => { setStatus('Startup failed'); dom.connection.textContent = 'Not connected'; showNotice(error.message || 'The browser could not start.', true); throw error; });
+bootPromise.catch(() => {});
