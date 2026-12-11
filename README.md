@@ -6,8 +6,9 @@ The existing deployment URL is unchanged. Orbit keeps existing device bookmarks 
 
 ## Features
 
-- Discover, Movies & TV, Games, Explore and Saved sections
-- A user-initiated about:blank wrapper with popup-blocked feedback
+- Simple Home, Movies & TV, Games, Explore and Saved navigation
+- Compact shortcuts and a centered search field, using local assets only
+- Settings → Launch cloak opens about:blank, with visible popup-blocked feedback
 - Proxy engine starts only when a page needs it; the portal does not preload its heavy engine files
 - Short website error pages are reported instead of showing Ready
 - Retry clears cached responses without deleting cookies or logins
@@ -54,3 +55,7 @@ Dependencies are locked in `package-lock.json`. Scramjet, its controller and uti
 ## Blank tab and streaming
 
 Blank tab opens the same application in an iframe inside an about:blank window. It does not provide anonymity or bypass network or service restrictions. Streaming destinations are official services; playback and account compatibility are not guaranteed. Open original (↗) opens a service directly in a normal tab.
+
+## Reliability improvements (2.1)
+
+Restored inactive tabs start the engine when selected. Stopping a load discards its frame so late requests cannot restart the spinner. Retry checks that the target navigation has not changed while clearing cache. Address bar drafts remain intact during background UI updates.

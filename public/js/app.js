@@ -20,7 +20,7 @@ history = Array.isArray(history) ? history.filter(validEntry).slice(0, 150) : []
 let tabs = [], activeId, controller, utils, NavigationHeadersPlugin, bootPromise, lastClosed, keepalive;
 const LIMIT = 12;
 let activeSection = 'discover', lastSession = '';
-const sections = {discover:['Discover','In your orbit','A few favorites. An entire internet to explore.'],watch:['Movies & TV','Find your next watch','Official streaming destinations. Catalogs, sign-in and playback vary by service and region.'],play:['Games','Ready, player you.','Cloud and browser games. Some services require an account or membership.'],explore:['Explore','Follow your curiosity','Search, read, learn. See where the next click takes you.'],saved:['Saved','Your corner of the web','The pages you starred, all in one place.']};
+const sections = {discover:['Home','Your shortcuts',''],watch:['Movies & TV','Find your next watch','Official streaming destinations. Catalogs, sign-in and playback vary by service and region.'],play:['Games','Ready, player you.','Cloud and browser games. Some services require an account or membership.'],explore:['Explore','Follow your curiosity','Search, read, learn. See where the next click takes you.'],saved:['Saved','Your corner of the web','The pages you starred, all in one place.']};
 
 function validUrl(value) {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; }
@@ -60,9 +60,9 @@ function renderTabs() {
   });
   $('#newtab').disabled = tabs.length >= LIMIT;
 }
-function updateChrome() {
+function updateChrome(forceAddress = false) {
   const tab = current(); if (!tab) return;
-  dom.address.value = tab.url || '';
+  if (forceAddress || document.activeElement !== dom.address) dom.address.value = tab.url || '';
   dom.start.hidden = Boolean(tab.url);
   tabs.forEach(t => { if (t.element) t.element.hidden = t.id !== activeId || !t.url; });
   dom.progress.hidden = !tab.loading;
@@ -83,15 +83,21 @@ function updateChrome() {
 }
 function createTab(url = '', focus = true) {
   if (tabs.length >= LIMIT) { showNotice('Close a tab before opening another. Up to 12 tabs can stay open.'); return; }
-  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, error: '', element: null, frame: null, timer: null, hintTimer: null };
+  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, error: '', revision: 0, element: null, frame: null, timer: null, hintTimer: null };
   tabs.push(tab);
   if (focus) selectTab(tab.id); else renderTabs();
   saveSession(); return tab;
 }
 function selectTab(id) {
-  activeId = id; hideNotice(); updateChrome(); saveSession();
+  activeId = id; hideNotice(); updateChrome(true); saveSession();
   const tab = current();
-  if (tab.url && controller && !tab.frame) navigate(tab, tab.url);
+  if (tab.url && !tab.frame) {
+    const url = tab.url, revision = tab.revision;
+    if (controller) navigate(tab, url);
+    else ensureBoot().then(() => {
+      if (tabs.includes(tab) && tab.revision === revision && tab.url === url && !tab.frame) navigate(tab, url);
+    }).catch(() => {});
+  }
   if (!tab.url) { dom.homeAddress.value = ''; dom.homeAddress.focus(); }
 }
 function closeTab(id) {
@@ -148,6 +154,7 @@ function finishLoading(tab) {
   if (tab.id === activeId) { if (!tab.error) hideNotice(); updateChrome(); } else renderTabs();
 }
 function discardFrame(tab) {
+  tab.revision++;
   clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect(); tab.pageObserver?.disconnect(); clearTimeout(tab.inspectTimer);
   tab.element?.remove();
   if (controller && tab.frame) controller.frames = controller.frames.filter(f => f !== tab.frame);
@@ -165,7 +172,7 @@ function ensureFrame(tab) {
     new utils.UrlWatcherPlugin(url => {
       if (!validUrl(String(url))) return;
       tab.url = String(url); saveSession();
-      if (tab.id === activeId) { dom.address.value = tab.url; updateChrome(); }
+      if (tab.id === activeId) { if (document.activeElement !== dom.address) dom.address.value = tab.url; updateChrome(); }
     }),
     new utils.EventHandlerPlugin(),
     new utils.LinkHandlerPlugin(url => { if (validUrl(url)) createTab(url); })
@@ -195,10 +202,10 @@ function ensureFrame(tab) {
 }
 function navigate(tab, url) {
   if (!controller || !tab || !validUrl(url)) return;
-  ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url);
+  tab.revision++; ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url);
   beginLoading(tab);
   try { tab.frame.go(url); } catch (error) { tab.error = error.message || 'The page could not be opened.'; finishLoading(tab); }
-  saveSession(); updateChrome();
+  saveSession(); updateChrome(tab.id === activeId);
 }
 async function go(raw) {
   hideNotice();
@@ -275,29 +282,38 @@ function openHistory() {
   if (history.length) { const clear = document.createElement('button'); clear.className = 'action'; clear.textContent = 'Clear history'; clear.onclick = () => { history = []; storage.set('history', []); openHistory(); }; dom.panelBody.append(clear); }
 }
 function openSettings() {
-  openPanel('Make it yours');
+  openPanel('Settings');
   [['Search engine','engine',Object.entries(engines).map(([key, value]) => [key,value[0]])], ['Appearance','theme',[['dark','Dark'],['light','Light']]]].forEach(([label, key, options]) => {
     const row = document.createElement('label'); row.className = 'setting'; row.append(label); const select = document.createElement('select'); select.setAttribute('aria-label', label);
     options.forEach(([value,text]) => { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }); select.value = settings[key]; select.onchange = () => { settings[key] = select.value; applySettings(); }; row.append(select); dom.panelBody.append(row);
   });
+  const cloak = document.createElement('section'); cloak.className = 'cloak-setting';
+  const info = document.createElement('div');
+  const heading = document.createElement('h3'); heading.textContent = 'about:blank cloak';
+  const description = document.createElement('p'); description.textContent = 'Open Orbit inside a blank browser tab.';
+  info.append(heading, description);
+  const launch = document.createElement('button'); launch.id = 'blankLaunch'; launch.className = 'cloak-launch';
+  launch.textContent = window.self !== window.top ? 'Cloak active' : 'Launch cloak'; launch.disabled = window.self !== window.top;
+  launch.onclick = launchCloak; cloak.append(info, launch); dom.panelBody.append(cloak);
   const note = document.createElement('p'); note.className = 'panel-note'; note.textContent = 'Up to 12 tabs. Your session, bookmarks and recent pages save on this device. The free server may take a moment to wake up. Some logins, video services and websites may not work through a proxy.'; dom.panelBody.append(note);
   const blankNote = document.createElement('p'); blankNote.className = 'panel-note'; blankNote.textContent = 'Blank tab opens Orbit inside about:blank. It does not make browsing anonymous, hide network traffic, or remove website restrictions. Use ↗ to open a service directly if it cannot run inside Orbit.'; dom.panelBody.append(blankNote);
-  const shortcuts = document.createElement('p'); shortcuts.className = 'panel-note'; shortcuts.textContent = 'Shortcuts while the address bar is focused: Alt+T new tab · Alt+W close tab · Alt+Shift+T reopen tab. Inside a website, keyboard shortcuts belong to that page.'; dom.panelBody.append(shortcuts);
+  const shortcuts = document.createElement('p'); shortcuts.className = 'panel-note'; shortcuts.textContent = 'Shortcuts while the address bar is focused: Alt+L address bar · Alt+T new tab · Alt+W close tab · Alt+Shift+T reopen tab. Inside a website, keyboard shortcuts belong to that page.'; dom.panelBody.append(shortcuts);
 }
 function renderPortal() {
   const [label,title,note] = sections[activeSection];
   dom.start.dataset.section = activeSection;
-  $('#sectionBreadcrumb').textContent = `Your space / ${label}`;
+  $('#sectionBreadcrumb').textContent = activeSection === 'discover' ? '' : label;
   $('#libraryTitle').textContent = title; $('#libraryNote').textContent = note;
-  $('#libraryEyebrow').textContent = activeSection === 'discover' ? 'GOOD PLACES TO START' : 'YOUR NEXT DESTINATION';
-  $('#discoverHero').hidden = activeSection !== 'discover'; $('#featured').hidden = activeSection !== 'discover';
+  $('#libraryEyebrow').textContent = '';
+  $('#discoverHero').hidden = activeSection !== 'discover';
   document.querySelectorAll('.side-link').forEach(button => {
     const selected = button.dataset.section === activeSection;
     button.classList.toggle('active', selected);
     if (selected) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
   });
   const query = $('#catalogFilter').value;
-  const items = activeSection === 'saved' ? bookmarks.filter(b=>`${b.title} ${b.url}`.toLowerCase().includes(query.toLowerCase())).map(b=>({name:b.title,url:b.url,mark:'☆',tone:'green',description:host(b.url),tag:'Saved page'})) : filterCatalog(activeSection === 'discover' ? 'all' : activeSection, query);
+  let items = activeSection === 'saved' ? bookmarks.filter(b=>`${b.title} ${b.url}`.toLowerCase().includes(query.toLowerCase())).map(b=>({name:b.title,url:b.url,mark:'☆',tone:'green',description:host(b.url),tag:'Saved page'})) : filterCatalog(activeSection === 'discover' ? 'all' : activeSection, query);
+  if (activeSection === 'discover' && !query) { const order = ['duck','youtube','luna','wiki','tubi','pluto','crazy','plex']; items = order.map(id=>items.find(item=>item.id===id)).filter(Boolean); }
   $('#catalogGrid').replaceChildren();
   items.forEach(item => {
     const card=document.createElement('article');card.className='service-card';
@@ -320,12 +336,13 @@ function showSection(section) {
 }
 function openOriginal() { const url=current()?.url; if (validUrl(url)) window.open(url,'_blank','noopener,noreferrer'); }
 $('#original').onclick=openOriginal;
-$('#blankLaunch').onclick=()=> {
+function launchCloak() {
   if (window.self !== window.top) { showNotice('Orbit is already running inside another tab.');return; }
-  try { if (!launchBlank()) showNotice('Your browser blocked the new tab. Allow pop-ups for this site, then click Blank tab again.'); }
+  dom.panel.close();
+  try { const popup = launchBlank(); if (!popup) showNotice('Your browser blocked the new tab. Allow pop-ups for this site, then use Launch cloak in Settings again.'); }
   catch { showNotice('The blank tab could not open. You can keep browsing here.'); }
-};
-if (new URLSearchParams(location.search).get('embedded') === '1') { $('#blankLaunch').hidden=true; $('#footerHint').textContent='Orbit · about:blank'; }
+}
+if (new URLSearchParams(location.search).get('embedded') === '1') { $('#footerHint').textContent='Orbit · about:blank'; }
 $('#sidebarSettings').onclick=openSettings;
 $('#brandHome').onclick=()=>showSection('discover');
 $('.brand').onclick=e=>{ e.preventDefault(); showSection('discover'); };
@@ -339,12 +356,12 @@ $('#back').onclick = () => current()?.frame?.back(); $('#forward').onclick = () 
 async function retryActive() {
   const tab = current(); hideNotice();
   if (!controller) { location.reload(); return; }
-  if (tab?.url) { const url = tab.url; try { await tab.cachePlugin?.bust(); } catch {} if (!tabs.includes(tab)) return; discardFrame(tab); navigate(tab, url); }
+  if (tab?.url) { const url = tab.url, revision = tab.revision; try { await tab.cachePlugin?.bust(); } catch {} if (!tabs.includes(tab) || tab.revision !== revision || tab.url !== url) return; discardFrame(tab); navigate(tab, url); }
 }
 function stopLoading() {
   const tab = current(); if (!tab) return;
   try { tab.element?.contentWindow?.stop(); } catch {}
-  tab.error = 'Loading stopped. Retry when you’re ready.'; finishLoading(tab);
+  discardFrame(tab); tab.error = 'Loading stopped. Retry when you’re ready.'; finishLoading(tab);
 }
 $('#reload').onclick = () => { if (current()?.loading) stopLoading(); else retryActive(); };
 $('#retry').onclick = retryActive;
@@ -357,6 +374,7 @@ dom.panel.addEventListener('click', e => { if (e.target === dom.panel) { const r
 document.querySelectorAll('[data-url]').forEach(b => b.addEventListener('click', () => go(b.dataset.url)));
 document.addEventListener('keydown', e => {
   if (e.altKey && e.code === 'KeyT') { e.preventDefault(); createTab(e.shiftKey && lastClosed ? lastClosed.url : ''); }
+  if (e.altKey && e.code === 'KeyL') { e.preventDefault(); dom.address.focus(); dom.address.select(); }
   if (e.altKey && e.code === 'KeyW') { e.preventDefault(); closeTab(activeId); }
   if (e.key === 'Escape') hideNotice();
 });
