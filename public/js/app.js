@@ -20,7 +20,7 @@ history = Array.isArray(history) ? history.filter(validEntry).slice(0, 150) : []
 let tabs = [], activeId, controller, utils, NavigationHeadersPlugin, bootPromise, lastClosed, keepalive;
 const LIMIT = 12;
 let activeSection = 'discover', lastSession = '';
-const sections = {discover:['Home','Your shortcuts',''],watch:['Movies & TV','Find your next watch','Official streaming destinations. Catalogs, sign-in and playback vary by service and region.'],play:['Games','Ready, player you.','Cloud and browser games. Some services require an account or membership.'],explore:['Explore','Follow your curiosity','Search, read, learn. See where the next click takes you.'],saved:['Saved','Your corner of the web','The pages you starred, all in one place.']};
+const sections = {discover:['Home','Shortcuts',''],watch:['Movies & TV','Movies & TV','Official streaming sites. Sign-in, playback and availability vary by service and region, and some may not work through a proxy.'],play:['Games','Games','Browser and cloud games. Some need an account or membership, and some may not run well through a proxy.'],explore:['Explore','Explore','Search engines and reference sites.'],saved:['Saved','Saved pages','Pages you bookmarked with the star in the address bar.']};
 
 function validUrl(value) {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; }
@@ -83,7 +83,7 @@ function updateChrome(forceAddress = false) {
 }
 function createTab(url = '', focus = true) {
   if (tabs.length >= LIMIT) { showNotice('Close a tab before opening another. Up to 12 tabs can stay open.'); return; }
-  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, error: '', revision: 0, element: null, frame: null, timer: null, hintTimer: null };
+  const tab = { id: crypto.randomUUID(), url, title: url ? host(url) : 'New tab', loading: false, error: '', errorKind: '', stopped: false, revision: 0, element: null, frame: null, timer: null, hintTimer: null };
   tabs.push(tab);
   if (focus) selectTab(tab.id); else renderTabs();
   saveSession(); return tab;
@@ -91,11 +91,11 @@ function createTab(url = '', focus = true) {
 function selectTab(id) {
   activeId = id; hideNotice(); updateChrome(true); saveSession();
   const tab = current();
-  if (tab.url && !tab.frame) {
+  if (tab.url && !tab.frame && !tab.stopped) {
     const url = tab.url, revision = tab.revision;
-    if (controller) navigate(tab, url);
+    if (controller) navigate(tab, url, true);
     else ensureBoot().then(() => {
-      if (tabs.includes(tab) && tab.revision === revision && tab.url === url && !tab.frame) navigate(tab, url);
+      if (tabs.includes(tab) && tab.revision === revision && tab.url === url && !tab.frame && !tab.stopped) navigate(tab, url, true);
     }).catch(() => {});
   }
   if (!tab.url) { dom.homeAddress.value = ''; dom.homeAddress.focus(); }
@@ -124,9 +124,13 @@ function watchTitle(tab) {
     update();
     tab.observer = new MutationObserver(update);
     if (doc.head) tab.observer.observe(doc.head, {childList:true, subtree:true, characterData:true});
+    const watchUntil = Date.now() + 20000;
     const inspect = () => {
       if (!tabs.includes(tab) || tab.element?.contentDocument !== doc) return;
-      if (isSiteError(doc.body?.innerText || doc.body?.textContent)) {
+      // Error pages are tiny. Skip large pages and stop watching after 20s so
+      // busy sites (games, video) are not forced to re-layout every 500ms.
+      if (Date.now() > watchUntil || !doc.body || doc.body.getElementsByTagName('*').length > 300) { tab.pageObserver?.disconnect(); return; }
+      if (isSiteError(doc.body.innerText || doc.body.textContent)) {
         tab.error = 'This website hit an error. Use Retry for a clean page load, or ↗ to open the original website.';
         finishLoading(tab);
       }
@@ -139,11 +143,11 @@ function watchTitle(tab) {
 }
 function beginLoading(tab) {
   clearTimeout(tab.timer); clearTimeout(tab.hintTimer);
-  tab.loading = true; tab.error = ''; tab.showHint = false;
+  tab.loading = true; tab.error = ''; tab.errorKind = ''; tab.showHint = false;
   tab.hintTimer = setTimeout(() => { tab.showHint = true; if (tab.id === activeId) updateChrome(); }, 2500);
   tab.timer = setTimeout(() => {
     tab.loading = false; tab.showHint = false;
-    tab.error = 'This website is taking too long. Retry with a fresh connection or enter another address.';
+    tab.error = 'This website is taking too long. Retry with a fresh connection or enter another address.'; tab.errorKind = 'timeout';
     clearTimeout(tab.hintTimer);
     if (tab.id === activeId) updateChrome(); else renderTabs();
   }, 55000);
@@ -197,15 +201,17 @@ function ensureFrame(tab) {
   iframe.addEventListener('load', () => {
     if (!liveFrame() || !tab.url || !iframe.getAttribute('src')) return;
     try { if (iframe.contentWindow.location.href === 'about:blank') return; } catch {}
+    if (tab.errorKind === 'timeout') { tab.error = ''; tab.errorKind = ''; }
     watchTitle(tab); if (!tab.error) trackHistory(tab); finishLoading(tab);
   });
 }
-function navigate(tab, url) {
+// keepDraft: background navigations (retry, tab restore) must not overwrite what the user is typing.
+function navigate(tab, url, keepDraft = false) {
   if (!controller || !tab || !validUrl(url)) return;
-  tab.revision++; ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url);
+  tab.revision++; tab.stopped = false; ensureFrame(tab); tab.observer?.disconnect(); tab.url = url; tab.title = host(url);
   beginLoading(tab);
   try { tab.frame.go(url); } catch (error) { tab.error = error.message || 'The page could not be opened.'; finishLoading(tab); }
-  saveSession(); updateChrome(tab.id === activeId);
+  saveSession(); updateChrome(tab.id === activeId && !keepDraft);
 }
 async function go(raw) {
   hideNotice();
@@ -290,7 +296,7 @@ function openSettings() {
   const cloak = document.createElement('section'); cloak.className = 'cloak-setting';
   const info = document.createElement('div');
   const heading = document.createElement('h3'); heading.textContent = 'about:blank cloak';
-  const description = document.createElement('p'); description.textContent = 'Open Orbit inside a blank browser tab.';
+  const description = document.createElement('p'); description.textContent = 'Open Orbit inside an about:blank tab.';
   info.append(heading, description);
   const launch = document.createElement('button'); launch.id = 'blankLaunch'; launch.className = 'cloak-launch';
   launch.textContent = window.self !== window.top ? 'Cloak active' : 'Launch cloak'; launch.disabled = window.self !== window.top;
@@ -304,7 +310,6 @@ function renderPortal() {
   dom.start.dataset.section = activeSection;
   $('#sectionBreadcrumb').textContent = activeSection === 'discover' ? '' : label;
   $('#libraryTitle').textContent = title; $('#libraryNote').textContent = note;
-  $('#libraryEyebrow').textContent = '';
   $('#discoverHero').hidden = activeSection !== 'discover';
   document.querySelectorAll('.side-link').forEach(button => {
     const selected = button.dataset.section === activeSection;
@@ -326,7 +331,7 @@ function renderPortal() {
     open.append(mark,name,desc,tag,arrow);open.addEventListener('click',()=>go(item.url));card.append(open);$('#catalogGrid').append(card);
   });
   $('#emptyCatalog').hidden = items.length !== 0;
-  $('#emptyCatalog').textContent = activeSection === 'saved' && !query ? 'Star a page in the address bar to save it here.' : 'No matches. Try another name.';
+  $('#emptyCatalog').textContent = activeSection === 'saved' && !query ? 'Nothing saved yet. Use the star in the address bar to save a page.' : 'No matches.';
 }
 function showSection(section) {
   if (!sections[section]) return;
@@ -351,17 +356,17 @@ $('#catalogFilter').addEventListener('input',renderPortal);
 $('#nav').onsubmit = e => { e.preventDefault(); go(dom.address.value); dom.address.blur(); };
 $('#homeNav').onsubmit = e => { e.preventDefault(); go(dom.homeAddress.value); };
 $('#newtab').onclick = () => createTab();
-$('#home').onclick = () => { const tab = current(); if (tab) { discardFrame(tab); tab.loading = false; tab.error = ''; tab.url = ''; tab.title = 'New tab'; hideNotice(); updateChrome(); saveSession(); dom.homeAddress.value = ''; dom.homeAddress.focus(); } };
+$('#home').onclick = () => { const tab = current(); if (tab) { discardFrame(tab); tab.loading = false; tab.error = ''; tab.errorKind = ''; tab.stopped = false; tab.url = ''; tab.title = 'New tab'; hideNotice(); updateChrome(); saveSession(); dom.homeAddress.value = ''; dom.homeAddress.focus(); } };
 $('#back').onclick = () => current()?.frame?.back(); $('#forward').onclick = () => current()?.frame?.forward();
 async function retryActive() {
   const tab = current(); hideNotice();
   if (!controller) { location.reload(); return; }
-  if (tab?.url) { const url = tab.url, revision = tab.revision; try { await tab.cachePlugin?.bust(); } catch {} if (!tabs.includes(tab) || tab.revision !== revision || tab.url !== url) return; discardFrame(tab); navigate(tab, url); }
+  if (tab?.url) { const url = tab.url, revision = tab.revision; try { await tab.cachePlugin?.bust(); } catch {} if (!tabs.includes(tab) || tab.revision !== revision || tab.url !== url) return; discardFrame(tab); navigate(tab, url, true); }
 }
 function stopLoading() {
   const tab = current(); if (!tab) return;
   try { tab.element?.contentWindow?.stop(); } catch {}
-  discardFrame(tab); tab.error = 'Loading stopped. Retry when you’re ready.'; finishLoading(tab);
+  discardFrame(tab); tab.stopped = true; tab.errorKind = 'stopped'; tab.error = 'Loading stopped. Retry when you’re ready.'; finishLoading(tab);
 }
 $('#reload').onclick = () => { if (current()?.loading) stopLoading(); else retryActive(); };
 $('#retry').onclick = retryActive;
@@ -373,7 +378,7 @@ $('#history').onclick = openHistory; $('#settings').onclick = openSettings; $('#
 dom.panel.addEventListener('click', e => { if (e.target === dom.panel) { const r = dom.panel.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dom.panel.close(); } });
 document.querySelectorAll('[data-url]').forEach(b => b.addEventListener('click', () => go(b.dataset.url)));
 document.addEventListener('keydown', e => {
-  if (e.altKey && e.code === 'KeyT') { e.preventDefault(); createTab(e.shiftKey && lastClosed ? lastClosed.url : ''); }
+  if (e.altKey && e.code === 'KeyT') { e.preventDefault(); const reopen = e.shiftKey && lastClosed; lastClosed = e.shiftKey ? null : lastClosed; createTab(reopen ? reopen.url : ''); }
   if (e.altKey && e.code === 'KeyL') { e.preventDefault(); dom.address.focus(); dom.address.select(); }
   if (e.altKey && e.code === 'KeyW') { e.preventDefault(); closeTab(activeId); }
   if (e.key === 'Escape') hideNotice();
@@ -394,5 +399,5 @@ function ensureBoot() {
   return bootPromise;
 }
 const restoreTarget = current();
-if (restoreTarget?.url) ensureBoot().then(() => { if (tabs.includes(restoreTarget) && !restoreTarget.frame) navigate(restoreTarget, restoreTarget.url); }).catch(() => {});
+if (restoreTarget?.url) ensureBoot().then(() => { if (tabs.includes(restoreTarget) && !restoreTarget.frame) navigate(restoreTarget, restoreTarget.url, true); }).catch(() => {});
 renderPortal();

@@ -56,6 +56,33 @@ Dependencies are locked in `package-lock.json`. Scramjet, its controller and uti
 
 Blank tab opens the same application in an iframe inside an about:blank window. It does not provide anonymity or bypass network or service restrictions. Streaming destinations are official services; playback and account compatibility are not guaranteed. Open original (↗) opens a service directly in a normal tab.
 
+## Changes in 2.2
+
+- Stop now stays stopped: switching tabs and back no longer silently restarts the page.
+- A page that finishes loading after the 55-second warning clears that warning instead of leaving it on screen.
+- Retry and tab restore no longer overwrite an address you are typing.
+- The error-page watcher only inspects small pages for the first 20 seconds, so busy sites (games, video) are not re-laid-out every half second.
+- Removed full-area blur effects and the background gradient, which are costly on low-end Chromebooks. Text is at least 12px everywhere.
+- Plain descriptions on service cards; added Archive Films, Vimeo, Poki, Newgrounds and Lichess as links. Links are not tested for playback.
+- The Wisp relay now rejects UDP streams (web traffic only needs TCP). Loopback and private-network blocks remain at their defaults.
+- Uncaught socket errors are logged instead of ending the server process.
+- `/health` reports the version from `package.json`; a test keeps asset `?v=` strings in sync with it.
+
+## Tests
+
+```sh
+npm test            # unit tests, no browser needed
+```
+
+Optional browser checks drive real Chromium through the proxy against a local mock site (normal page, slow page, HTTP 500, late-loading page, history API, cloak). They need Python Playwright with Chromium:
+
+```sh
+node test/e2e/launch.mjs &        # Orbit on :8098 + mock site on :9100
+python3 test/e2e/run.py           # add --long for the 55-second timeout check
+```
+
+`test/e2e/launch.mjs` lifts the relay's loopback block so the proxy can reach the mock site. `server.mjs` never does.
+
 ## Reliability improvements (2.1)
 
 Restored inactive tabs start the engine when selected. Stopping a load discards its frame so late requests cannot restart the spinner. Retry checks that the target navigation has not changed while clearing cache. Address bar drafts remain intact during background UI updates.

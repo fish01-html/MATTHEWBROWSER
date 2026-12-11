@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090c12"><title>Orbit</title>
-<link rel="icon" href="/orbit.svg"><link rel="stylesheet" href="/style.css?v=2.1.0">
+<link rel="icon" href="/orbit.svg"><link rel="stylesheet" href="/style.css?v=2.2.0">
 </head><body>
 <div id="app">
  <div class="tabbar"><button class="wordmark" id="brandHome" aria-label="Orbit home"><img src="/orbit.svg" alt="" width="24" height="24"></button><div id="tabs" role="tablist" aria-label="Browser tabs"></div><button id="newtab" class="icon" aria-label="New tab" title="New tab">+</button><div class="spacer"></div><button id="settings" class="icon" aria-label="Settings" title="Settings">⚙</button></div>
@@ -9,20 +9,20 @@
  <div id="bookmarks" aria-label="Bookmarks"></div>
  <main id="main">
   <div id="start" class="portal">
-   <aside class="sidebar"><a class="brand" href="/" aria-label="Orbit"><img src="/orbit.svg" alt="" width="29" height="29"><span>orbit</span></a><nav aria-label="Sections"><button class="side-link active" data-section="discover" aria-current="page">Home</button><button class="side-link" data-section="watch">Movies & TV</button><button class="side-link" data-section="play">Games</button><button class="side-link" data-section="explore">Explore</button><button class="side-link" data-section="saved">Saved</button></nav><button id="sidebarSettings" class="portal-settings" aria-label="Customize Orbit">Customize <span>↗</span></button></aside>
+   <aside class="sidebar"><a class="brand" href="/" aria-label="Orbit"><img src="/orbit.svg" alt="" width="29" height="29"><span>orbit</span></a><nav aria-label="Sections"><button class="side-link active" data-section="discover" aria-current="page">Home</button><button class="side-link" data-section="watch">Movies & TV</button><button class="side-link" data-section="play">Games</button><button class="side-link" data-section="explore">Explore</button><button class="side-link" data-section="saved">Saved</button></nav><button id="sidebarSettings" class="portal-settings">Settings</button></aside>
    <div class="portal-main" id="portalScroll">
-    <div class="portal-top"><span id="sectionBreadcrumb">Home</span></div>
-    <section id="discoverHero" class="hero"><img src="/orbit.svg" alt="" width="55" height="55"><h1>orbit</h1><p>Where do you want to go?</p><form id="homeNav"><span aria-hidden="true">⌕</span><input id="homeAddress" aria-label="Search the web" autocomplete="off" spellcheck="false" placeholder="Search DuckDuckGo or enter a URL"><button aria-label="Search">→</button></form></section>
+    <div class="portal-top"><span id="sectionBreadcrumb"></span></div>
+    <section id="discoverHero" class="hero"><h1>orbit</h1><form id="homeNav"><span aria-hidden="true">⌕</span><input id="homeAddress" aria-label="Search the web" autocomplete="off" spellcheck="false" placeholder="Search DuckDuckGo or enter a URL"><button aria-label="Search">→</button></form></section>
     <div id="featured" hidden></div>
-    <section class="library"><div class="section-heading"><div><div class="eyebrow" id="libraryEyebrow">GOOD PLACES TO START</div><h2 id="libraryTitle">In your orbit</h2></div><label class="filter-box"><span aria-hidden="true">⌕</span><input id="catalogFilter" type="search" placeholder="Find a service" aria-label="Find a service"></label></div><p id="libraryNote" class="library-note">A few favorites. An entire internet to explore.</p><div id="catalogGrid" class="catalog-grid"></div><div id="emptyCatalog" class="empty-state" hidden>No matches. Try another name.</div></section>
-    <div class="portal-foot"><span>Bookmarks stay on this device.</span><span>ORBIT <span class="tiny-star">✦</span></span></div>
+    <section class="library"><div class="section-heading"><div><h2 id="libraryTitle">Shortcuts</h2></div><label class="filter-box"><span aria-hidden="true">⌕</span><input id="catalogFilter" type="search" placeholder="Find a service" aria-label="Find a service"></label></div><p id="libraryNote" class="library-note"></p><div id="catalogGrid" class="catalog-grid"></div><div id="emptyCatalog" class="empty-state" hidden>No matches.</div></section>
+    <div class="portal-foot"><span>Bookmarks and history stay on this device.</span></div>
    </div>
   </div>
-  <div id="frames"></div><div id="loadState" hidden role="status"><div class="loading-card"><span class="loading-ring" aria-hidden="true"></span><h2>Opening <span id="loadingHost"></span></h2><p>Connecting and loading the page…</p><div><button id="loadingRetry">Retry connection</button><button id="loadingStop">Stop</button></div></div></div><div id="progress" hidden></div>
+  <div id="frames"></div><div id="loadState" hidden role="status"><div class="loading-card"><span class="loading-ring" aria-hidden="true"></span><h2>Opening <span id="loadingHost"></span></h2><p>Waiting for the website to respond…</p><div><button id="loadingRetry">Retry</button><button id="loadingStop">Stop</button></div></div></div><div id="progress" hidden></div>
   <div id="notice" hidden><span id="noticeText"></span><button id="retry">Try again</button><button id="dismissNotice" aria-label="Dismiss message">×</button></div>
  </main>
- <footer><span id="connection"><span class="live-dot"></span>Ready to browse</span><span id="footerHint">Orbit</span><a href="https://github.com/fish01-html/MATTHEWBROWSER" target="_blank" rel="noopener noreferrer">Source ↗</a></footer>
+ <footer><span id="connection"><span class="live-dot"></span>Ready</span><span id="footerHint">Orbit</span><a href="https://github.com/fish01-html/MATTHEWBROWSER" target="_blank" rel="noopener noreferrer">Source ↗</a></footer>
 </div>
 <dialog id="panel"><div class="panel-head"><h2 id="panelTitle"></h2><button id="closePanel" class="icon" aria-label="Close panel">×</button></div><div id="panelBody"></div></dialog>
-<script type="module" src="/js/app.js?v=2.1.0"></script>
+<script type="module" src="/js/app.js?v=2.2.0"></script>
 </body></html>

@@ -8,6 +8,14 @@ import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { server as wisp } from "@mercuryworkshop/wisp-js/server";
 
 const require = createRequire(import.meta.url);
+const { version } = require("./package.json");
+
+// Web traffic only needs TCP. Keep loopback/private-network blocks at their defaults.
+wisp.options.allow_udp_streams = false;
+
+// A bad upstream socket should be logged, not take down the whole free instance.
+process.on("uncaughtException", error => console.error("uncaught exception:", error));
+process.on("unhandledRejection", error => console.error("unhandled rejection:", error));
 const dirOf = specifier => path.dirname(require.resolve(specifier));
 const app = express();
 const port = Number(process.env.PORT || 8080);
@@ -17,7 +25,7 @@ app.disable("x-powered-by");
 app.use(compression());
 app.get("/health", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ status: "ok", app: "orbit", version: "2.1.0" });
+  res.json({ status: "ok", app: "orbit", version });
 });
 
 app.use((_req, res, next) => {
