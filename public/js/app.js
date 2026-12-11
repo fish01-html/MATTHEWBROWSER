@@ -1,4 +1,5 @@
 import { normalizeNavigationHeaders } from './navigation-headers.js';
+import { normalizeHistoryArgs } from './history-args.js';
 const $ = selector => document.querySelector(selector);
 const dom = Object.fromEntries(['tabs','address','homeAddress','start','frames','status','progress','notice','noticeText','connection','bookmark','panel','panelTitle','panelBody'].map(id => [id, $(`#${id}`)]));
 const storage = {
@@ -172,7 +173,20 @@ async function boot() {
   utils = window.$scramjetUtils;
   NavigationHeadersPlugin = class extends utils.ManagedPlugin {
     constructor() { super('navigation-headers', []); }
-    install(frame) { super.install(frame); this.tap(frame.hooks.fetch.request, normalizeNavigationHeaders); }
+    install(frame) {
+      super.install(frame);
+      this.tap(frame.hooks.fetch.request, normalizeNavigationHeaders);
+      this.tap(frame.hooks.init.post, ({ window: realm, client }) => {
+        for (const name of ['pushState', 'replaceState']) {
+          const method = realm.history[name];
+          realm.history[name] = new realm.Proxy(method, {
+            apply(target, receiver, args) {
+              return realm.Reflect.apply(target, receiver, normalizeHistoryArgs(args, client.url.href));
+            }
+          });
+        }
+      });
+    }
   };
   const {default: LibcurlClient} = await import('/libcurl/index.mjs');
   const transport = new LibcurlClient({ wisp:`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/wisp/` });
