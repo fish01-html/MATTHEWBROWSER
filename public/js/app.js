@@ -1,3 +1,6 @@
+import { catalog, filterCatalog } from './catalog.js';
+import { launchBlank } from './blank-launch.js';
+import { isSiteError } from './site-error.js';
 import { resilientRequest } from './network-request.js';
 import { normalizeNavigationHeaders } from './navigation-headers.js';
 import { normalizeHistoryArgs } from './history-args.js';
@@ -16,6 +19,8 @@ bookmarks = Array.isArray(bookmarks) ? bookmarks.filter(validEntry).slice(0, 100
 history = Array.isArray(history) ? history.filter(validEntry).slice(0, 150) : [];
 let tabs = [], activeId, controller, utils, NavigationHeadersPlugin, bootPromise, lastClosed, keepalive;
 const LIMIT = 12;
+let activeSection = 'discover', lastSession = '';
+const sections = {discover:['Discover','In your orbit','A few favorites. An entire internet to explore.'],watch:['Movies & TV','Find your next watch','Official streaming destinations. Catalogs, sign-in and playback vary by service and region.'],play:['Games','Ready, player you.','Cloud and browser games. Some services require an account or membership.'],explore:['Explore','Follow your curiosity','Search, read, learn. See where the next click takes you.'],saved:['Saved','Your corner of the web','The pages you starred, all in one place.']};
 
 function validUrl(value) {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; }
@@ -31,7 +36,7 @@ function normalize(input) {
 }
 function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'New tab'; } }
 function current() { return tabs.find(tab => tab.id === activeId); }
-function saveSession() { storage.set('session', { tabs: tabs.map(({url,title}) => ({url,title})), active: tabs.findIndex(t => t.id === activeId) }); }
+function saveSession() { const session = { tabs: tabs.map(({url,title}) => ({url,title})), active: tabs.findIndex(t => t.id === activeId) }; const serialized = JSON.stringify(session); if (serialized !== lastSession) { lastSession = serialized; storage.set('session', session); } }
 function setStatus(text) { dom.status.textContent = text; }
 function showNotice(text, retry = false) { dom.noticeText.textContent = text; dom.notice.hidden = false; $('#retry').hidden = !retry; }
 function hideNotice() { dom.notice.hidden = true; }
@@ -61,7 +66,7 @@ function updateChrome() {
   dom.start.hidden = Boolean(tab.url);
   tabs.forEach(t => { if (t.element) t.element.hidden = t.id !== activeId || !t.url; });
   dom.progress.hidden = !tab.loading;
-  setStatus(controller ? (tab.loading ? 'Loading…' : tab.error ? 'Needs attention' : 'Ready') : 'Starting…');
+  setStatus(controller ? (tab.loading ? 'Loading…' : tab.error ? 'Needs attention' : 'Ready') : bootPromise ? 'Connecting…' : 'Ready');
   $('#reload').textContent = tab.loading ? '×' : '↻';
   $('#reload').title = tab.loading ? 'Stop loading' : 'Reload page';
   $('#reload').setAttribute('aria-label', tab.loading ? 'Stop loading' : 'Reload page');
@@ -71,7 +76,8 @@ function updateChrome() {
   const saved = bookmarks.some(b => b.url === tab.url);
   dom.bookmark.textContent = saved ? '★' : '☆'; dom.bookmark.classList.toggle('saved', saved); dom.bookmark.disabled = !tab.url;
   dom.bookmark.setAttribute('aria-label', saved ? 'Remove bookmark' : 'Bookmark page');
-  document.title = tab.url ? `${tab.title} · Matthew Browser` : 'Matthew Browser';
+  document.title = tab.url ? `${tab.title} · Orbit` : 'Orbit';
+  $('#original').disabled = !tab.url;
   $('#back').disabled = !tab.frame || !tab.url; $('#forward').disabled = !tab.frame || !tab.url; $('#reload').disabled = !tab.url;
   renderTabs();
 }
@@ -91,7 +97,7 @@ function selectTab(id) {
 function closeTab(id) {
   const index = tabs.findIndex(t => t.id === id); if (index < 0) return;
   const [tab] = tabs.splice(index, 1); lastClosed = { url: tab.url, title: tab.title };
-  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect(); tab.element?.remove();
+  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect(); tab.pageObserver?.disconnect(); clearTimeout(tab.inspectTimer); tab.element?.remove();
   if (controller && tab.frame) controller.frames = controller.frames.filter(frame => frame !== tab.frame);
   if (!tabs.length) createTab(); else if (activeId === id) selectTab(tabs[Math.min(index, tabs.length - 1)].id); else updateChrome();
   saveSession();
@@ -107,11 +113,22 @@ function watchTitle(tab) {
     const doc = tab.element.contentDocument;
     const update = () => {
       const title = doc.title?.trim();
-      if (title) { tab.title = title.slice(0, 160); renderTabs(); if (tab.id === activeId) document.title = `${tab.title} · Matthew Browser`; saveSession(); }
+      if (title && title !== tab.title) { tab.title = title.slice(0, 160); renderTabs(); if (tab.id === activeId) document.title = `${tab.title} · Orbit`; saveSession(); }
     };
     update();
     tab.observer = new MutationObserver(update);
     if (doc.head) tab.observer.observe(doc.head, {childList:true, subtree:true, characterData:true});
+    const inspect = () => {
+      if (!tabs.includes(tab) || tab.element?.contentDocument !== doc) return;
+      if (isSiteError(doc.body?.innerText || doc.body?.textContent)) {
+        tab.error = 'This website hit an error. Use Retry for a clean page load, or ↗ to open the original website.';
+        finishLoading(tab);
+      }
+    };
+    tab.pageObserver?.disconnect();
+    tab.pageObserver = new MutationObserver(() => { clearTimeout(tab.inspectTimer); tab.inspectTimer = setTimeout(inspect, 500); });
+    if (doc.body) tab.pageObserver.observe(doc.body, { childList:true, subtree:true, characterData:true });
+    inspect();
   } catch {}
 }
 function beginLoading(tab) {
@@ -131,7 +148,7 @@ function finishLoading(tab) {
   if (tab.id === activeId) { if (!tab.error) hideNotice(); updateChrome(); } else renderTabs();
 }
 function discardFrame(tab) {
-  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect();
+  clearTimeout(tab.timer); clearTimeout(tab.hintTimer); tab.observer?.disconnect(); tab.pageObserver?.disconnect(); clearTimeout(tab.inspectTimer);
   tab.element?.remove();
   if (controller && tab.frame) controller.frames = controller.frames.filter(f => f !== tab.frame);
   tab.frame = null; tab.element = null;
@@ -141,8 +158,9 @@ function ensureFrame(tab) {
   const iframe = document.createElement('iframe'); iframe.title = 'Website'; iframe.referrerPolicy = 'no-referrer'; iframe.hidden = true;
   // The controller instruments the page; sandboxing here would break its worker and navigation APIs.
   dom.frames.append(iframe); tab.element = iframe;
+  tab.cachePlugin = new utils.HttpCachePlugin();
   tab.frame = controller.createFrame(iframe, { plugins: [
-    new utils.HttpCachePlugin(),
+    tab.cachePlugin,
     new NavigationHeadersPlugin(),
     new utils.UrlWatcherPlugin(url => {
       if (!validUrl(String(url))) return;
@@ -187,7 +205,7 @@ async function go(raw) {
   try {
     const url = normalize(raw); if (!url) return;
     const target = current();
-    if (!controller) { showNotice('The browser is still starting. Your website will open when it’s ready.'); await bootPromise; hideNotice(); }
+    if (!controller) { showNotice('The browser is still starting. Your website will open when it’s ready.'); await ensureBoot(); hideNotice(); }
     if (tabs.includes(target)) navigate(target, url);
   } catch (error) { showNotice(error.message || 'The page could not be opened.', !controller); }
 }
@@ -238,11 +256,11 @@ async function boot() {
   controller = candidate;
   clearInterval(keepalive); keepalive = setInterval(() => navigator.serviceWorker.controller?.postMessage('keepalive'), 15000);
   dom.connection.replaceChildren(); const dot = document.createElement('span'); dot.className = 'live-dot'; dom.connection.append(dot, ' Browser ready');
-  updateChrome(); if (current()?.url) navigate(current(), current().url);
+  updateChrome();
 }
 function renderBookmarks() {
   $('#bookmarks').replaceChildren();
-  bookmarks.forEach(entry => { const b = document.createElement('button'); b.textContent = `☆  ${entry.title}`; b.title = `${entry.url} · Right-click to remove`; b.addEventListener('click', () => go(entry.url)); b.addEventListener('contextmenu', e => { e.preventDefault(); bookmarks = bookmarks.filter(x => x.url !== entry.url); storage.set('bookmarks', bookmarks); renderBookmarks(); updateChrome(); }); $('#bookmarks').append(b); });
+  bookmarks.forEach(entry => { const b = document.createElement('button'); b.textContent = `☆  ${entry.title}`; b.title = `${entry.url} · Right-click to remove`; b.addEventListener('click', () => go(entry.url)); b.addEventListener('contextmenu', e => { e.preventDefault(); bookmarks = bookmarks.filter(x => x.url !== entry.url); storage.set('bookmarks', bookmarks); renderBookmarks(); renderPortal(); updateChrome(); }); $('#bookmarks').append(b); });
 }
 function openPanel(title) { dom.panelTitle.textContent = title; dom.panelBody.replaceChildren(); if (!dom.panel.open) dom.panel.showModal(); }
 function openHistory() {
@@ -263,17 +281,65 @@ function openSettings() {
     options.forEach(([value,text]) => { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }); select.value = settings[key]; select.onchange = () => { settings[key] = select.value; applySettings(); }; row.append(select); dom.panelBody.append(row);
   });
   const note = document.createElement('p'); note.className = 'panel-note'; note.textContent = 'Up to 12 tabs. Your session, bookmarks and recent pages save on this device. The free server may take a moment to wake up. Some logins, video services and websites may not work through a proxy.'; dom.panelBody.append(note);
+  const blankNote = document.createElement('p'); blankNote.className = 'panel-note'; blankNote.textContent = 'Blank tab opens Orbit inside about:blank. It does not make browsing anonymous, hide network traffic, or remove website restrictions. Use ↗ to open a service directly if it cannot run inside Orbit.'; dom.panelBody.append(blankNote);
   const shortcuts = document.createElement('p'); shortcuts.className = 'panel-note'; shortcuts.textContent = 'Shortcuts while the address bar is focused: Alt+T new tab · Alt+W close tab · Alt+Shift+T reopen tab. Inside a website, keyboard shortcuts belong to that page.'; dom.panelBody.append(shortcuts);
 }
+function renderPortal() {
+  const [label,title,note] = sections[activeSection];
+  dom.start.dataset.section = activeSection;
+  $('#sectionBreadcrumb').textContent = `Your space / ${label}`;
+  $('#libraryTitle').textContent = title; $('#libraryNote').textContent = note;
+  $('#libraryEyebrow').textContent = activeSection === 'discover' ? 'GOOD PLACES TO START' : 'YOUR NEXT DESTINATION';
+  $('#discoverHero').hidden = activeSection !== 'discover'; $('#featured').hidden = activeSection !== 'discover';
+  document.querySelectorAll('.side-link').forEach(button => {
+    const selected = button.dataset.section === activeSection;
+    button.classList.toggle('active', selected);
+    if (selected) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+  });
+  const query = $('#catalogFilter').value;
+  const items = activeSection === 'saved' ? bookmarks.filter(b=>`${b.title} ${b.url}`.toLowerCase().includes(query.toLowerCase())).map(b=>({name:b.title,url:b.url,mark:'☆',tone:'green',description:host(b.url),tag:'Saved page'})) : filterCatalog(activeSection === 'discover' ? 'all' : activeSection, query);
+  $('#catalogGrid').replaceChildren();
+  items.forEach(item => {
+    const card=document.createElement('article');card.className='service-card';
+    const open=document.createElement('button');open.className='service-open';open.setAttribute('aria-label',`Open ${item.name}`);
+    const mark=document.createElement('span');mark.className=`service-mark ${item.tone}`;mark.textContent=item.mark;
+    const name=document.createElement('span');name.className='service-name';name.textContent=item.name;
+    const desc=document.createElement('span');desc.className='service-desc';desc.textContent=item.description;
+    const tag=document.createElement('span');tag.className='service-tag';tag.textContent=item.tag;
+    const arrow=document.createElement('span');arrow.className='service-arrow';arrow.textContent='↗';arrow.setAttribute('aria-hidden','true');
+    open.append(mark,name,desc,tag,arrow);open.addEventListener('click',()=>go(item.url));card.append(open);$('#catalogGrid').append(card);
+  });
+  $('#emptyCatalog').hidden = items.length !== 0;
+  $('#emptyCatalog').textContent = activeSection === 'saved' && !query ? 'Star a page in the address bar to save it here.' : 'No matches. Try another name.';
+}
+function showSection(section) {
+  if (!sections[section]) return;
+  activeSection=section;$('#catalogFilter').value='';
+  if (current()?.url) createTab();
+  renderPortal();$('#portalScroll').scrollTop=0;
+}
+function openOriginal() { const url=current()?.url; if (validUrl(url)) window.open(url,'_blank','noopener,noreferrer'); }
+$('#original').onclick=openOriginal;
+$('#blankLaunch').onclick=()=> {
+  if (window.self !== window.top) { showNotice('Orbit is already running inside another tab.');return; }
+  try { if (!launchBlank()) showNotice('Your browser blocked the new tab. Allow pop-ups for this site, then click Blank tab again.'); }
+  catch { showNotice('The blank tab could not open. You can keep browsing here.'); }
+};
+if (new URLSearchParams(location.search).get('embedded') === '1') { $('#blankLaunch').hidden=true; $('#footerHint').textContent='Orbit · about:blank'; }
+$('#sidebarSettings').onclick=openSettings;
+$('#brandHome').onclick=()=>showSection('discover');
+$('.brand').onclick=e=>{ e.preventDefault(); showSection('discover'); };
+document.querySelectorAll('[data-section]').forEach(button=>button.addEventListener('click',()=>showSection(button.dataset.section)));
+$('#catalogFilter').addEventListener('input',renderPortal);
 $('#nav').onsubmit = e => { e.preventDefault(); go(dom.address.value); dom.address.blur(); };
 $('#homeNav').onsubmit = e => { e.preventDefault(); go(dom.homeAddress.value); };
 $('#newtab').onclick = () => createTab();
 $('#home').onclick = () => { const tab = current(); if (tab) { discardFrame(tab); tab.loading = false; tab.error = ''; tab.url = ''; tab.title = 'New tab'; hideNotice(); updateChrome(); saveSession(); dom.homeAddress.value = ''; dom.homeAddress.focus(); } };
 $('#back').onclick = () => current()?.frame?.back(); $('#forward').onclick = () => current()?.frame?.forward();
-function retryActive() {
+async function retryActive() {
   const tab = current(); hideNotice();
   if (!controller) { location.reload(); return; }
-  if (tab?.url) { const url = tab.url; discardFrame(tab); navigate(tab, url); }
+  if (tab?.url) { const url = tab.url; try { await tab.cachePlugin?.bust(); } catch {} if (!tabs.includes(tab)) return; discardFrame(tab); navigate(tab, url); }
 }
 function stopLoading() {
   const tab = current(); if (!tab) return;
@@ -285,7 +351,7 @@ $('#retry').onclick = retryActive;
 $('#loadingRetry').onclick = retryActive;
 $('#loadingStop').onclick = stopLoading;
 $('#dismissNotice').onclick = hideNotice;
-$('#bookmark').onclick = () => { const tab = current(); if (!tab?.url) return; const saved = bookmarks.some(b => b.url === tab.url); bookmarks = saved ? bookmarks.filter(b => b.url !== tab.url) : [...bookmarks, {url:tab.url,title:tab.title}].slice(-100); storage.set('bookmarks', bookmarks); renderBookmarks(); updateChrome(); };
+$('#bookmark').onclick = () => { const tab = current(); if (!tab?.url) return; const saved = bookmarks.some(b => b.url === tab.url); bookmarks = saved ? bookmarks.filter(b => b.url !== tab.url) : [...bookmarks, {url:tab.url,title:tab.title}].slice(-100); storage.set('bookmarks', bookmarks); renderBookmarks(); renderPortal(); updateChrome(); };
 $('#history').onclick = openHistory; $('#settings').onclick = openSettings; $('#closePanel').onclick = () => dom.panel.close();
 dom.panel.addEventListener('click', e => { if (e.target === dom.panel) { const r = dom.panel.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dom.panel.close(); } });
 document.querySelectorAll('[data-url]').forEach(b => b.addEventListener('click', () => go(b.dataset.url)));
@@ -301,5 +367,14 @@ const session = storage.get('session', {});
 const restored = Array.isArray(session?.tabs) ? session.tabs.filter(t => t && (t.url === '' || validUrl(t.url))).slice(0, LIMIT) : [];
 restored.forEach(t => createTab(t.url, false));
 if (!tabs.length) createTab(); else selectTab(tabs[Number.isInteger(session.active) && tabs[session.active] ? session.active : 0].id);
-bootPromise = boot().catch(error => { setStatus('Startup failed'); dom.connection.textContent = 'Not connected'; showNotice(error.message || 'The browser could not start.', true); throw error; });
-bootPromise.catch(() => {});
+function ensureBoot() {
+  if (!bootPromise) {
+    bootPromise = boot().catch(error => { setStatus('Startup failed'); dom.connection.textContent = 'Not connected'; showNotice(error.message || 'The browser could not start.', true); throw error; });
+    dom.connection.textContent = 'Connecting…';
+    bootPromise.catch(() => {}); updateChrome();
+  }
+  return bootPromise;
+}
+const restoreTarget = current();
+if (restoreTarget?.url) ensureBoot().then(() => { if (tabs.includes(restoreTarget) && !restoreTarget.frame) navigate(restoreTarget, restoreTarget.url); }).catch(() => {});
+renderPortal();

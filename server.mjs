@@ -17,7 +17,7 @@ app.disable("x-powered-by");
 app.use(compression());
 app.get("/health", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ status: "ok", app: "matthewbrowser", version: "1.2.0" });
+  res.json({ status: "ok", app: "orbit", version: "2.0.0" });
 });
 
 app.use((_req, res, next) => {
@@ -47,5 +47,5 @@ server.on("upgrade", (req, socket, head) => {
 });
 
 server.listen(port, "0.0.0.0", () => {
-  console.log(`Matthew Browser running at http://localhost:${port}`);
+  console.log(`Orbit running at http://localhost:${port}`);
 });

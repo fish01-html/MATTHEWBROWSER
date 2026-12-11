@@ -1,9 +1,16 @@
-# Matthew Browser
+# Orbit
 
 A hosted browser interface with a same-server Wisp relay, Scramjet service worker and libcurl transport.
 
+The existing deployment URL is unchanged. Orbit keeps existing device bookmarks and sessions.
+
 ## Features
 
+- Discover, Movies & TV, Games, Explore and Saved sections
+- A user-initiated about:blank wrapper with popup-blocked feedback
+- Proxy engine starts only when a page needs it; the portal does not preload its heavy engine files
+- Short website error pages are reported instead of showing Ready
+- Retry clears cached responses without deleting cookies or logins
 - Up to 12 real tabs; inactive restored tabs load when selected
 - Local session restore, bookmarks and recent history
 - DuckDuckGo, Bing and Google search choices
@@ -43,3 +50,7 @@ The relay retains Wisp's default blocks on loopback and private-network destinat
 ## Components
 
 Dependencies are locked in `package-lock.json`. Scramjet, its controller and utilities, and libcurl transport are Mercury Workshop projects licensed under AGPL-3.0; consult each package's bundled license. Their upstream source is https://github.com/MercuryWorkshop/scramjet and https://github.com/MercuryWorkshop/libcurl-transport.
+
+## Blank tab and streaming
+
+Blank tab opens the same application in an iframe inside an about:blank window. It does not provide anonymity or bypass network or service restrictions. Streaming destinations are official services; playback and account compatibility are not guaranteed. Open original (↗) opens a service directly in a normal tab.
