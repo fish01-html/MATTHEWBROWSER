@@ -86,3 +86,7 @@ python3 test/e2e/run.py           # add --long for the 55-second timeout check
 ## Reliability improvements (2.1)
 
 Restored inactive tabs start the engine when selected. Stopping a load discards its frame so late requests cannot restart the spinner. Retry checks that the target navigation has not changed while clearing cache. Address bar drafts remain intact during background UI updates.
+
+## Deploying on Northflank (Dockerfile)
+
+The repo includes a `Dockerfile`. Create a Northflank **Combined service** from this repository, choose the Dockerfile build, and set the public port to `8080` with HTTP. Orbit needs WebSocket support at `/wisp/`; Northflank HTTP ports support WebSockets.

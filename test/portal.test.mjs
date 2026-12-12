@@ -23,3 +23,14 @@ test('short Luna app error pages are detected without treating large articles as
   assert.equal(isSiteError('Everything is ready'),false);
   assert.equal(isSiteError('a'.repeat(4000)+' Invalid CORS request'),false);
 });
+import { launchBlob } from '../public/js/blank-launch.js';
+test('blob cloak builds an Orbit iframe page and handles blocked popups',()=>{
+  let blobText, opened, revoked;
+  const urlApi=Object.assign(function(){},{});
+  const api={createObjectURL:()=> 'blob:test',revokeObjectURL:u=>{revoked=u;}};
+  const Fake=class{constructor(parts){blobText=parts[0];}};
+  assert.equal(launchBlob({win:{open:(...a)=>{opened=a;return null;}},source:'https://proxy.example/?x=1',urlApi:api,BlobCtor:Fake}),null);
+  assert.deepEqual(opened,['blob:test','_blank']); assert.equal(revoked,'blob:test');
+  assert.match(blobText,/src="https:\/\/proxy\.example\/\?x=1&amp;embedded=1"/);
+  assert.throws(()=>launchBlob({win:{open:()=>{throw Error('no');}},source:'javascript:alert(1)',urlApi:api,BlobCtor:Fake}));
+});

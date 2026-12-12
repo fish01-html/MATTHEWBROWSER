@@ -90,6 +90,19 @@ with sync_playwright() as p:
     pop.close()
     pg.keyboard.press('Escape')
 
+    pg.keyboard.press('Escape'); pg.click('#settings')
+    check('10b settings has Launch blob cloak', pg.locator('#blobLaunch').inner_text()=='Launch blob cloak')
+    with ctx.expect_page() as info: pg.click('#blobLaunch')
+    bp=info.value; bp.wait_for_timeout(1500)
+    check('10b blob cloak tab URL starts with blob:', bp.url.startswith('blob:'), bp.url[:40])
+    check('10b blob cloak title is Orbit', bp.title()=='Orbit')
+    binner=bp.frame_locator('iframe'); binner.locator('#newtab').wait_for(timeout=10000); binner.locator('#newtab').click()
+    binner.locator('#homeAddress').fill(SITE); binner.locator('#homeAddress').press('Enter'); bp.wait_for_timeout(4000)
+    try: btxt=binner.frame_locator('#frames iframe:visible').locator('h1').first.inner_text(timeout=10000)
+    except Exception: btxt=None
+    check('10b browsing works inside the blob cloak', btxt=='Mock Home', btxt)
+    bp.close(); pg.keyboard.press('Escape')
+
     # 11 sections + filters
     pg.click('#newtab')
     for sec,name in [('watch','Movies & TV'),('play','Games'),('explore','Explore'),('saved','Saved pages')]:

@@ -1,5 +1,5 @@
 import { catalog, filterCatalog } from './catalog.js';
-import { launchBlank } from './blank-launch.js';
+import { launchBlank, launchBlob } from './blank-launch.js';
 import { isSiteError } from './site-error.js';
 import { resilientRequest } from './network-request.js';
 import { normalizeNavigationHeaders } from './navigation-headers.js';
@@ -300,7 +300,15 @@ function openSettings() {
   info.append(heading, description);
   const launch = document.createElement('button'); launch.id = 'blankLaunch'; launch.className = 'cloak-launch';
   launch.textContent = window.self !== window.top ? 'Cloak active' : 'Launch cloak'; launch.disabled = window.self !== window.top;
-  launch.onclick = launchCloak; cloak.append(info, launch); dom.panelBody.append(cloak);
+  launch.onclick = () => launchCloak(launchBlank); cloak.append(info, launch); dom.panelBody.append(cloak);
+  const blobCloak = document.createElement('section'); blobCloak.className = 'cloak-setting';
+  const blobInfo = document.createElement('div');
+  const blobHeading = document.createElement('h3'); blobHeading.textContent = 'Blob cloak';
+  const blobDescription = document.createElement('p'); blobDescription.textContent = 'Open Orbit inside a blob: tab instead.';
+  blobInfo.append(blobHeading, blobDescription);
+  const blobLaunch = document.createElement('button'); blobLaunch.id = 'blobLaunch'; blobLaunch.className = 'cloak-launch';
+  blobLaunch.textContent = window.self !== window.top ? 'Cloak active' : 'Launch blob cloak'; blobLaunch.disabled = window.self !== window.top;
+  blobLaunch.onclick = () => launchCloak(launchBlob); blobCloak.append(blobInfo, blobLaunch); dom.panelBody.append(blobCloak);
   const note = document.createElement('p'); note.className = 'panel-note'; note.textContent = 'Up to 12 tabs. Your session, bookmarks and recent pages save on this device. The free server may take a moment to wake up. Some logins, video services and websites may not work through a proxy.'; dom.panelBody.append(note);
   const blankNote = document.createElement('p'); blankNote.className = 'panel-note'; blankNote.textContent = 'Blank tab opens Orbit inside about:blank. It does not make browsing anonymous, hide network traffic, or remove website restrictions. Use ↗ to open a service directly if it cannot run inside Orbit.'; dom.panelBody.append(blankNote);
   const shortcuts = document.createElement('p'); shortcuts.className = 'panel-note'; shortcuts.textContent = 'Shortcuts while the address bar is focused: Alt+L address bar · Alt+T new tab · Alt+W close tab · Alt+Shift+T reopen tab. Inside a website, keyboard shortcuts belong to that page.'; dom.panelBody.append(shortcuts);
@@ -341,10 +349,10 @@ function showSection(section) {
 }
 function openOriginal() { const url=current()?.url; if (validUrl(url)) window.open(url,'_blank','noopener,noreferrer'); }
 $('#original').onclick=openOriginal;
-function launchCloak() {
+function launchCloak(launcher = launchBlank) {
   if (window.self !== window.top) { showNotice('Orbit is already running inside another tab.');return; }
   dom.panel.close();
-  try { const popup = launchBlank(); if (!popup) showNotice('Your browser blocked the new tab. Allow pop-ups for this site, then use Launch cloak in Settings again.'); }
+  try { const popup = launcher(); if (!popup) showNotice('Your browser blocked the new tab. Allow pop-ups for this site, then use Launch cloak in Settings again.'); }
   catch { showNotice('The blank tab could not open. You can keep browsing here.'); }
 }
 if (new URLSearchParams(location.search).get('embedded') === '1') { $('#footerHint').textContent='Orbit · about:blank'; }
